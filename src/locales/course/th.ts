@@ -1,7 +1,7 @@
 /** Thai course wording. Keep locale realization separate from shared
  * interval/count/condition semantics; this is a facet of SigLocalization. */
 import type { CourseLanguage } from "../../localization";
-import { joinLocalizedList } from "../../utils/text";
+import { elapsedTimeText, joinLocalizedList } from "../../utils/text";
 import { thaiText } from "../../utils/text";
 
 export const THAI_DAY_NAMES: Record<string, string> = {
@@ -23,6 +23,9 @@ const UNITS: Readonly<Record<string, string>> = {
   mo: "เดือน",
   a: "ปี",
 };
+// Only stock singular periods lose the numeral. Preserve qualified and custom periods.
+const SINGLE_PERIODS = new Map<string, string>();
+for (const code of Object.keys(UNITS)) SINGLE_PERIODS.set("1 " + UNITS[code], UNITS[code]);
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
   pulse: "ชีพจร", ชีพจร: "ชีพจร", temperature: "อุณหภูมิ",
@@ -124,7 +127,7 @@ export const THAI_COURSE: CourseLanguage = {
   maxLifetimeLabel: "สูงสุดตลอดชีวิต: ",
   maxPeriodLabel: "สูงสุด ",
   limitPeriod: (value, period, style) =>
-    style === "short" ? value + " / " + period : value + (/[A-Za-z]$/u.test(value) ? " ต่อ " : "ต่อ ") + period,
+    style === "short" ? value + " / " + period : thaiText`${value}ต่อ${SINGLE_PERIODS.get(period) ?? period}`,
   maxDosageLabel: "สูงสุดตลอดคำสั่งการใช้ยานี้: ",
   courseLimitsLabel: "ตลอดแผนการใช้ยานี้: ",
   stageLimitsLabel: "ในขั้นตอนนี้: ",
@@ -138,7 +141,7 @@ export const THAI_COURSE: CourseLanguage = {
   timeUnit: (unit) => UNITS[unit],
   expression: (kind, detail) => (kind === "dose" ? "ยังคำนวณขนาดยาไม่ได้" : "ยังคำนวณค่าไม่ได้ (" + kind + ")") + (detail ? ": " + detail : ""),
   upTo: (value) => "ไม่เกิน " + value,
-  administrations: (frequency, period) => `ให้ยา ${frequency} ครั้ง${period ? "ต่อช่วง " + period : ""}`,
+  administrations: (frequency, period) => `ให้ยา ${frequency} ครั้ง${period ? "ต่อ" + (SINGLE_PERIODS.get(period) ?? "ช่วง " + period) : ""}`,
   dosingPeriod: (period) => `ช่วงเวลาการให้ยา ${period}`,
   periodContext: (period) => ` (รอบละ ${period})`,
   startsWithinPeriod: (offset, context) => `เริ่มให้ยาหลังเริ่มรอบ ${offset}${context}`,
@@ -188,8 +191,9 @@ export const THAI_CLAUSE_TIMING = {
   sharedAdministration: (body: string, total?: string) => total ? thaiText`${total}รวมทั้งชุด: ${body}` : body,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `เฉพาะช่วงเวลา ${start}–${end}${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,
-  offset: (minutes: number) => (minutes < 0 ? "เร็วกว่าเวลาเดิมแต่ละครั้ง " : "ช้ากว่าเวลาเดิมแต่ละครั้ง ") + Math.abs(minutes) + " นาที",
-  delayAfterDose: (minutes: number) => `หลังจากครั้งก่อนหน้า ${minutes} นาที`,
+  offset: (minutes: number) => (minutes < 0 ? "เร็วกว่าเวลาเดิมแต่ละครั้ง " : "ช้ากว่าเวลาเดิมแต่ละครั้ง ") +
+    elapsedTimeText(minutes, THAI_COURSE.timeUnit),
+  delayAfterDose: (minutes: number) => "หลังจากครั้งก่อนหน้า " + elapsedTimeText(minutes, THAI_COURSE.timeUnit),
   dayShift: (days: number) => days === 1 ? "ในวันถัดไป" : days === -1 ? "ในวันก่อนหน้า"
     : (days < 0 ? "ก่อนรอบต้นทาง " : "หลังรอบต้นทาง ") + Math.abs(days) + " วัน",
   provisional: "เวลายังไม่ยืนยัน กรุณาตรวจสอบก่อนใช้"

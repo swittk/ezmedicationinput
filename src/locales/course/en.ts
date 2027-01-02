@@ -4,7 +4,7 @@ import { RouteCode } from "../../types";
 import { DEFAULT_ROUTE_SYNONYMS, ROUTE_TEXT } from "../../maps";
 import type { CourseLanguage } from "../../localization";
 import { isConditionState } from "../../condition-predicate";
-import { joinLocalizedList } from "../../utils/text";
+import { elapsedTimeText, joinLocalizedList } from "../../utils/text";
 
 export const ENGLISH_DAY_NAMES: Record<string, string> = {
   mon: "Monday",
@@ -25,6 +25,9 @@ const UNITS: Readonly<Record<string, readonly [string, string]>> = {
   mo: ["month", "months"],
   a: ["year", "years"],
 };
+// Only stock singular periods lose the numeral. Preserve qualified and custom periods.
+const SINGLE_PERIODS = new Map<string, string>();
+for (const code of Object.keys(UNITS)) SINGLE_PERIODS.set("1 " + UNITS[code][0], UNITS[code][0]);
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
   pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
@@ -148,7 +151,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   maxLifetimeLabel: "maximum lifetime: ",
   maxPeriodLabel: "maximum: ",
   limitPeriod: (value, period, style) =>
-    style === "short" ? value + " / " + period : value + " per " + period,
+    style === "short" ? value + " / " + period : value + " per " + (SINGLE_PERIODS.get(period) ?? period),
   maxDosageLabel: "maximum per dosage: ",
   courseLimitsLabel: "Across this course: ",
   stageLimitsLabel: "Within this stage: ",
@@ -162,7 +165,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   timeUnit: (unit, value) => UNITS[unit]?.[value === 1 ? 0 : 1],
   expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,
   upTo: (value) => "up to " + value,
-  administrations: (frequency, period) => `${frequency} ${frequency === "1" ? "administration" : "administrations"}${period ? " per " + period : ""}`,
+  administrations: (frequency, period) => `${frequency} ${frequency === "1" ? "administration" : "administrations"}${period ? " per " + (SINGLE_PERIODS.get(period) ?? period) : ""}`,
   dosingPeriod: (period) => `Dosing period: ${period}`,
   periodContext: (period) => ` (each period lasts ${period})`,
   startsWithinPeriod: (offset, context) => `Dosing starts ${offset} after the period begins${context}`,
@@ -212,8 +215,9 @@ export const ENGLISH_CLAUSE_TIMING = {
   sharedAdministration: (body: string, total?: string) => total ? `A total of ${total}: ${body}` : body,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,
-  offset: (minutes: number) => Math.abs(minutes) + (minutes < 0 ? " minutes earlier each time" : " minutes later each time"),
-  delayAfterDose: (minutes: number) => minutes + (minutes === 1 ? " minute" : " minutes") + " after the previous dose",
+  offset: (minutes: number) => elapsedTimeText(minutes, ENGLISH_COURSE.timeUnit) +
+    (minutes < 0 ? " earlier each time" : " later each time"),
+  delayAfterDose: (minutes: number) => elapsedTimeText(minutes, ENGLISH_COURSE.timeUnit) + " after the previous dose",
   dayShift: (days: number) => days === 1 ? "the following day" : days === -1 ? "the previous day"
     : Math.abs(days) + (days < 0 ? " days earlier" : " days later"),
   provisional: "unconfirmed timing requiring review before use"

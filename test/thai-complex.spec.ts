@@ -492,7 +492,6 @@ describe("complete qualitative material and adjunct ownership", () => {
     ["Mix with a small amount of water in a cup at 8 am.", "a small amount", "water", false, true]
   ] as const)("assigns the complete registered qualitative prefix to its material: %s",
     (source, amountSource, materialSource, hasPacket, hasClock) => {
-      const retainsOpaqueCupSource = source === "Mix with a small amount of water in a cup at 8 am.";
       for (const input of currentViews(source)) {
         const original = structuredClone(input);
         const course = importCanonicalCourse(input);
@@ -529,14 +528,16 @@ describe("complete qualitative material and adjunct ownership", () => {
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(en.split("small amount")).toHaveLength(2);
-        if (retainsOpaqueCupSource) expect(th).toBe(source);
-        else expect(th.split("เล็กน้อย")).toHaveLength(2);
+        if (source.includes("in a cup")) {
+          expect(th).toMatch(/ถ้วย|in a cup/iu);
+          expect(th.match(/เล็กน้อย|small amount/giu)).toHaveLength(1);
+        } else expect(th.split("เล็กน้อย")).toHaveLength(2);
         expect(en).toContain(materialSource);
-        if (materialSource === "sterile water") expect(th).toContain("sterile water");
+        if (materialSource === "sterile water") expect(th).toMatch(/น้ำ(?:ปราศจากเชื้อ|ปลอดเชื้อ)|sterile water/iu);
         if (hasPacket) { expect(en).toContain("1 packet"); expect(th).toContain("1 ซอง"); }
         if (hasClock) {
           expect(en).toContain("08:00");
-          if (!retainsOpaqueCupSource) expect(th).toContain("08:00");
+          expect(th).toMatch(source.includes("in a cup") ? /08:00|8 am/iu : /08:00/u);
         }
         if (source.includes("in a cup")) expect(en).toContain("in a cup");
         expect(course.instruction).toBe(source);

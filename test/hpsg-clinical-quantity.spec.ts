@@ -5773,7 +5773,7 @@ describe("authored divided totals beside independent rates", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily only if you took a total of 2 tablets yesterday.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เฉพาะเมื่อ you took a total of 2 tablets yesterday.");
+        .toMatch(/รับประทานครั้งละ 1 เม็ด วันละครั้ง เฉพาะเมื่อ.*(?:เมื่อวาน.*2 เม็ด|2 เม็ด.*เมื่อวาน|2 tablets yesterday)/u);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
@@ -9357,8 +9357,8 @@ describe("provider-owned period denominator meaning", () => {
               amount: { value: 2, unit: "tab" }, period: { value: 1, unit: "d" } }]);
             expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
               .toThrow("prescribed quantity per administration is missing");
-            expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("maximum: 2 tablets per 1 day");
-            expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("สูงสุด 2 เม็ดต่อ 1 วัน");
+            expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("maximum: 2 tablets per day");
+            expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("สูงสุด 2 เม็ดต่อวัน");
           } else {
             expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab", comparator: "<=" });
             expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
@@ -9404,9 +9404,9 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
         expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
           .toThrow("prescribed quantity per administration is missing");
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toContain("maximum: 4 tablets per 1 day");
+          .toContain("maximum: 4 tablets per day");
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-          .toContain("สูงสุด 4 เม็ดต่อ 1 วัน");
+          .toContain("สูงสุด 4 เม็ดต่อวัน");
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }

@@ -261,7 +261,8 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
  * of its members' own lengths, and each later stage opens at that end. */
 function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
   let elapsed: number | undefined = 0;
-  // "For 7 days, then" runs from treatment start. Bounds from its midnight can end a day earlier, so they keep their headings.
+  // Opening on day one adds no delay. A later calendar boundary still needs
+  // its heading because midnight and elapsed treatment days can differ.
   const origin = "treatment-start";
   const plain = (boundary: CanonicalBoundary): boolean => !boundary.displacementRange &&
     !boundary.description && !boundary.contextCode &&
@@ -271,10 +272,13 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
     const { start, end } = stage;
     if (start) {
       if (!plain(start)) return false;
-      if (start.anchor === "previous-phase-end"
-        ? index === 0 || start.displacement !== undefined
-        : start.anchor !== origin ||
-          elapsed === undefined || exactCourseDays(start.displacement) !== elapsed) return false;
+      if (start.anchor === "previous-phase-end") {
+        if (index === 0 || start.displacement !== undefined) return false;
+      } else {
+        const firstDay = index === 0 && start.anchor === "treatment-day-start";
+        if ((!firstDay && start.anchor !== origin) || elapsed === undefined ||
+            exactCourseDays(start.displacement) !== elapsed) return false;
+      }
     }
     let length: number | undefined;
     for (const [position, member] of stage.administrations.entries()) {

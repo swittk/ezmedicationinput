@@ -246,7 +246,7 @@
       "components": [{"role": "head", "text": "water", "coding": {"system": "http://snomed.info/sct", "code": "11713004", "display": "Water"}}, {"role": "amount", "text": "plenty"}],
       "role": "substance",
       "display": "plenty of water",
-      "i18n": { "th": "น้ำดื่มจำนวนมาก" },
+      "i18n": { "th": "น้ำมาก ๆ" },
       "aliases": [
         "plenty of water", "lots of water", "ample water",
         "น้ำมากๆ", "น้ำมาก ๆ", "น้ำเยอะๆ", "น้ำเยอะ ๆ",

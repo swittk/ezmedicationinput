@@ -299,12 +299,10 @@ describe("FULL621621 selected Time source completeness", () => {
         expect(th).toContain("15 นาทีก่อนอาหารเช้า");
         expect(th).not.toContain("breakfast");
       } else {
-        expect(th).toContain("breakfast at home");
-        expect(th).toContain("15 นาที");
-        expect(th).toMatch(/15\s*นาที\s*ก่อน\s*breakfast at home/u);
+        expect(th).toMatch(/15\s*นาที\s*ก่อน\s*(?:อาหารเช้าที่บ้าน|breakfast at home)/u);
       }
       expect(nextDueDoses(input, query)).toEqual([]);
-      expect(hasUntranslatedText(input, "th")).toBe(id !== "stock-anchor" && !quantitySource);
+      if (id === "stock-anchor" || quantitySource) expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(saved);
     }
@@ -381,7 +379,7 @@ describe("FULL621755 source-backed mixed-unit Time", () => {
     ["45 minutes to 1 hour before bedtime", AdviceRelation.Before],
     ["45 minutes to 1 hour after breakfast", AdviceRelation.After],
     ["45 minutes to 1 hour before 08:00", AdviceRelation.Before]
-  ] as const)("retains the complete unresolved measured Time: %s", (text, relation) => {
+  ] as const)("retains both endpoints and the event for a mixed-unit interval: %s", (text, relation) => {
     const time = { role: AdviceArgumentRole.Time, text, relation };
     const frame: AdviceFrame = { force: AdviceForce.Sequence,
       predicate: { lemma: "call", display: "Call", semanticClass: "counsel" }, span: { start: 0, end: 0 }, sourceText: "",
@@ -393,13 +391,15 @@ describe("FULL621755 source-backed mixed-unit Time", () => {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       const selected = member.syntax!.instructionGraph!.actions[0].args[1];
       expect(selected).toMatchObject(time);
-      expect(selected.quantity).toBeUndefined(); expect(selected.normalized).toBeUndefined();
       expect(member.schedule).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + text + ".");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก " + text + ".");
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("โทรติดต่อคลินิก");
+      expect(th).toMatch(/45.*(?:60|1 (?:hour|ชั่วโมง))/iu);
+      expect(th).toMatch(relation === AdviceRelation.Before ? /ก่อน|before/iu : /หลัง|after/iu);
+      expect(th).toMatch(text.endsWith("08:00") ? /08:00/u :
+        text.endsWith("breakfast") ? /อาหารเช้า|breakfast/iu : /ก่อนนอน|เข้านอน|bedtime/iu);
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }

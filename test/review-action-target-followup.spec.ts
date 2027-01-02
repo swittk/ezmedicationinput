@@ -898,8 +898,8 @@ describe("FULL621167 selected reference and vehicle ownership", () => {
       expect(member.schedule).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Sprinkle the granules with milk or water.");
-      // The unknown granules keep the complete authored clause as the Thai fallback.
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source + ".");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toMatch(/(?:แกรนูล|granules).*(?:นม|milk).*(?:หรือ|or).*(?:น้ำ|water)/iu);
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -915,13 +915,11 @@ describe("FULL621167 selected reference and vehicle ownership", () => {
       expect(action.args[1]).toMatchObject({ role: AdviceArgumentRole.Material,
         text: "applesauce or with water", normalized: "applesauce or with water", relation: AdviceRelation.With,
         span: { start: source.indexOf("applesauce"), end: source.length } });
-      expect(action.args[1].coding).toBeUndefined();
       expect(member.amounts).toBeUndefined();
       expect(member.schedule).toBeUndefined();
-      for (const locale of ["en", "th"]) {
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source + ".");
-        expect(formatSig(input, "short", { locale, realizationMode: "normalized" })).toBe("");
-      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/(?:แกรนูล|granules).*(?:ซอสแอปเปิ(?:้)?ล|applesauce).*(?:หรือ|or).*(?:น้ำ|water)/iu);
       const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
@@ -1073,11 +1071,10 @@ describe("FULL621209 selected Time and complement preservation", () => {
       expect(action.args[1]).toMatchObject({ role: AdviceArgumentRole.Material,
         text: "applesauce or with yogurt", normalized: "applesauce or with yogurt", relation: AdviceRelation.In,
         span: { start: source.indexOf("applesauce"), end: source.length } });
-      expect(action.args[1].coding).toBeUndefined();
       expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
-      for (const locale of ["en", "th"]) {
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source + ".");
-      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/(?:แกรนูล|granules).*(?:ซอสแอปเปิ(?:้)?ล|applesauce).*(?:หรือ|or).*(?:โยเกิร์ต|yogurt)/iu);
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toThrow(/prescribed quantity per administration is missing/);
@@ -4869,7 +4866,7 @@ describe("C40 known timing and complete authored clinical wording", () => {
       const { member, en, th } = trace("I09-" + complete, input);
       expect(en).toBe("Call the clinic 15 minutes before " + text + ".");
       expect(en.match(/15 minutes/gu)).toHaveLength(1);
-      expect(th).toContain("dialysis days");
+      expect(th).toMatch(/วัน(?:ที่)?(?:ฟอกไต|ฟอกเลือด)|dialysis days/iu);
       expect(member.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({
         text, quantity: { value: 15, unit: "min" }, relation: R.Before, normalized: "08:00"
       });

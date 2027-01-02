@@ -2604,7 +2604,9 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
 /** A prohibition that states its own negation keeps its sentence when the frame misses part of its time,
  * or places an object it cannot name around an event: "do not eat 2 hours before surgery". */
 export function prefersAuthoredProhibition(frame: AdviceFrame, locale: string): boolean {
-  return frame.polarity === AdvicePolarity.Negate && (!timeQualifiersRead(frame) || !argumentsReachSourceEnd(frame) ||
+  return frame.polarity === AdvicePolarity.Negate && (!timeQualifiersRead(frame) ||
+    // A condition and its timing are rendered together by the relation, outside the action.
+    frame.args.some(arg => arg.role !== AdviceArgumentRole.Condition) && !argumentsReachSourceEnd(frame) ||
     // "Do not take aspirin on dialysis days": the composed wording holds one object, not an object and its occasion.
     frame.args.some(arg => arg.role === AdviceArgumentRole.Object && arg.relation) &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.relation) ||

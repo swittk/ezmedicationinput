@@ -1879,12 +1879,12 @@ describe("round30 interchange meaning", () => {
       expect(current).toMatch(/1 เม็ด/u);
       expect(current).toContain("วันละครั้ง");
       expect(current).toContain(scope === "administration" ? "สูงสุดต่อครั้ง: 2 เม็ด" :
-        scope === "lifetime" ? "สูงสุดตลอดชีวิต: 2 เม็ด" : "สูงสุด 2 เม็ดต่อ 1 วัน");
+        scope === "lifetime" ? "สูงสุดตลอดชีวิต: 2 เม็ด" : "สูงสุด 2 เม็ดต่อวัน");
       expect(current).not.toMatch(/Take one tablet/u);
       expect(original).toBe(row.text);
     }
     const currentCap = scope === "administration" ? "maximum per administration: 2 tablets" :
-      scope === "lifetime" ? "maximum lifetime: 2 tablets" : "maximum: 2 tablets per 1 day";
+      scope === "lifetime" ? "maximum lifetime: 2 tablets" : "maximum: 2 tablets per day";
     for (const text of [formatSig(row, "long", { realizationMode: "roundtrip" }),
       fromFhirDosage(row, { realizationMode: "roundtrip" }).longText])
       expect(text.split("; original directions: ")).toEqual([`Current: Use 1 tablet once daily; ${currentCap}`, row.text]);

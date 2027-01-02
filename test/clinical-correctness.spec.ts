@@ -3953,8 +3953,8 @@ describe("round52 live site and partial-direction previews", () => {
       expect(preview).toContain("where skin is red");
       expect(preview).toMatch(locale === "en" ? /^Apply 1 g(?=\s)/u : /^ทาครั้งละ 1 g(?=\s)/u);
       expect(preview).toMatch(locale === "en"
-        ? /(?:^|;\s*)maximum: 2 g per 1 day(?:$|[.;])/u
-        : /(?:^|;\s*)สูงสุด 2 g ต่อ 1 วัน(?:$|[.;])/u);
+        ? /(?:^|;\s*)maximum: 2 g per day(?:$|[.;])/u
+        : /(?:^|;\s*)สูงสุด 2 g ต่อวัน(?:$|[.;])/u);
     }
     expect(toDosageDetails(rows).step?.[0].component?.[0].site?.concept).toEqual(expectedSite);
     expect(r6).toEqual(expected);
@@ -4669,7 +4669,7 @@ describe("reviewed current preview timing and header ownership", () => {
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         expect(text).toContain("after dialysis");
-        expect(text).toContain(locale === "en" ? "3 administrations per 1 week" : "ให้ยา 3 ครั้งต่อช่วง 1 สัปดาห์");
+        expect(text).toContain(locale === "en" ? "3 administrations per week" : "ให้ยา 3 ครั้งต่อสัปดาห์");
         expect(text).toContain(locale === "en" ? "final 1 day" : "1 วันสุดท้าย");
       }
       const projected = projectCanonicalCourse(course);
@@ -4883,7 +4883,7 @@ describe("current preview bounds and authored headers", () => {
             const text = formatSig(input, style, { locale, realizationMode });
             expect(text).toContain(thai);
             if (capped && (realizationMode === "normalized" || !base))
-              expect(text).toContain(style === "long" ? "สูงสุด 2 เม็ดต่อ 1 วัน" : "สูงสุด 2 เม็ด / 1 วัน");
+              expect(text).toContain(style === "long" ? "สูงสุด 2 เม็ดต่อวัน" : "สูงสุด 2 เม็ด / 1 วัน");
             if (!capped) expect(text).toBe(thai);
             expect(text).not.toContain(source);
           }
@@ -4891,7 +4891,7 @@ describe("current preview bounds and authored headers", () => {
           if (base) expect(english).toContain(source);
           else expect(english).not.toContain(thai);
           if (capped && (realizationMode === "normalized" || !base))
-            expect(english).toContain(style === "long" ? "maximum: 2 tablets per 1 day" : "maximum: 2 tab / 1 day");
+            expect(english).toContain(style === "long" ? "maximum: 2 tablets per day" : "maximum: 2 tab / 1 day");
         }
         expect(projected.fhirNext.renderedInstruction).toBe(base ? source : undefined);
         expect(projected.fhirNext._renderedInstruction).toEqual(primitive);

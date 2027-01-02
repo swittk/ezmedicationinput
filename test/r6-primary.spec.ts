@@ -1475,7 +1475,7 @@ describe("complete bilingual medication counseling composes once", () => {
       expect(th).toContain("หลังอาหารเช้าทันที");
       // The selected source alias stays on the frame; normalized counseling
       // composes Drink with the registered Plenty-of-water Thai label.
-      expect(th.split("ดื่มน้ำดื่มจำนวนมาก")).toHaveLength(2);
+      expect(th.split("ดื่มน้ำมาก ๆ")).toHaveLength(2);
       expect(calculateTotalUnits({ dosage: input, orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", durationValue: 1, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
       expect(course.instruction).toBe(source);
@@ -4633,9 +4633,9 @@ describe("round 28 phase-window and offset previews", () => {
     const en = formatSig(course, "long", { locale: "en" });
     const th = formatSig(course, "long", { locale: "th" });
     if (frequency !== undefined) {
-      expect(en).toContain("1 administration per 1 day");
+      expect(en).toContain("1 administration per day");
       expect(en).not.toMatch(/twice daily|BID/);
-      expect(th).toContain("ให้ยา 1 ครั้งต่อช่วง 1 วัน");
+      expect(th).toContain("ให้ยา 1 ครั้งต่อวัน");
       expect(th).not.toContain("วันละ 2 ครั้ง");
     } else {
       expect(en).toContain("twice daily");
@@ -6892,8 +6892,8 @@ describe("current cadence and authored dose condition ownership", () => {
       for (const value of [input, toFhirR5Dosages(input)]) {
         const output = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
         expect(output).toContain("Take 1 tablet only if SBP > 160");
-        if (delay === undefined) expect(output).not.toMatch(/120|delay|after/u);
-        else expect(output).toContain("120 minutes");
+        if (delay === undefined) expect(output).not.toMatch(/120|2 hours|delay|after/u);
+        else expect(output).toContain("2 hours later");
         if (advice) {
           expect(output).toContain(advice);
           expect(output.slice(output.indexOf(advice))).not.toContain("SBP");
@@ -8189,8 +8189,8 @@ describe("review d41 current primary and event offset previews", () => {
         expect(text.split(warning)).toHaveLength(2);
         expect(text.indexOf(ordered)).toBeLessThan(text.indexOf(warning));
         if (count === 2) expect(text.indexOf(calculated)).toBeLessThan(text.indexOf(warning));
-        expect(text).toContain(locale === "en" ? "maximum: 4 tablets per 1 day" : "สูงสุด 4 เม็ดต่อ 1 วัน");
-        expect(text).toContain(locale === "en" ? "1 administration per 1 week" : "ให้ยา 1 ครั้งต่อช่วง 1 สัปดาห์");
+        expect(text).toContain(locale === "en" ? "maximum: 4 tablets per day" : "สูงสุด 4 เม็ดต่อวัน");
+        expect(text).toContain(locale === "en" ? "1 administration per week" : "ให้ยา 1 ครั้งต่อสัปดาห์");
         expect(text).toContain(locale === "en" ? "No doses during the final 1 day" : "งดยาในช่วง 1 วันสุดท้าย");
       }
       const current = importCanonicalCourse(input), row = projectCanonicalCourse(current).fhirNext.step[0].component[0];
@@ -11224,7 +11224,7 @@ describe("EC review explicit unknown frequency", () => {
       expect(failure).toMatchObject({ name: "MedicationQuantityCalculationError", code: "frequency-unresolved" });
       for (const style of ["short", "long"] as const) {
         const text = formatSig(view, style, { locale: "en", realizationMode: "normalized" });
-        expect(text).toContain("Timing requires review: unspecified administrations per 1 day");
+        expect(text).toContain("Timing requires review: unspecified administrations per day");
         expect(text).not.toContain("Q1D");
         expect(text).not.toContain("daily");
       }

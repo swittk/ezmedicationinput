@@ -950,7 +950,7 @@ describe("FULL6271593562 replayed warnings retain live conditions", () => {
         /(?:^|[.;])\s*(?:do not drive if dizzy after breakfast|if dizzy after breakfast,\s*do not drive)(?=\s*(?:[.;]|$))/u
       );
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toMatch(/ห้ามขับรถถ้า(?:เวียนศีรษะ|dizziness)หลังอาหารเช้า(?=\s*(?:[.;]|$))/u);
+      expect(thai).toMatch(/ห้ามขับรถถ้าเวียนศีรษะหลังอาหารเช้า(?=\s*(?:[.;]|$))/u);
       expect(thai.match(/อาหารเช้า/gu)).toHaveLength(1);
       expect(text.match(/breakfast/gu)).toHaveLength(1);
       expect(input).toStrictEqual(before);
@@ -3575,7 +3575,7 @@ describe("localized withholding on independently readable courses", () => {
         expect(member.asNeeded).toBe(true);
         expect(member.schedule?.recurrence?.anchors).toEqual(["PC"]);
         expect(th).toContain("หลังอาหาร ใช้เมื่อท้องผูก");
-        expect(th).toContain("พร้อมน้ำดื่มจำนวนมาก");
+        expect(th).toContain("พร้อมน้ำมาก ๆ");
         expect(en).toContain("after meals as needed for constipation");
         expect(en).toContain("with plenty of water");
       } else {

@@ -448,7 +448,9 @@ describe("review814 authored coded advice in Thai", () => {
     }] };
     const before = JSON.stringify(row), r6 = toDosageDetails([row]);
     for (const input of [importCanonicalCourse([row]), JSON.parse(JSON.stringify([row])), JSON.parse(JSON.stringify(r6))]) {
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source + ".");
+      const warning = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(warning).toMatch(/กลืนทั้งเม็ด|swallow whole/iu);
+      expect(warning).toMatch(/(?:ห้าม|อย่า|do not).*?(?:บด|crush).*?(?:เคี้ยว|chew)/iu);
       const advice = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].additionalInstruction![0];
       expect(advice.text).toBe(source);
       expect(advice.coding).toEqual(row.additionalInstruction![0].coding);

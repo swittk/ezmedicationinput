@@ -3167,7 +3167,7 @@ describe("round59 partial facts and complete authored directions", () => {
         const rendered = formatSig(value, style, { locale, realizationMode: "normalized" });
         if (text === "after dialysis") expect(rendered.split(text)).toHaveLength(2);
         else expect(rendered.toLowerCase()).not.toContain(text.toLowerCase());
-        expect(rendered).toContain(locale === "en" ? "3 administrations per 1 week" : "ให้ยา 3 ครั้งต่อช่วง 1 สัปดาห์");
+        expect(rendered).toContain(locale === "en" ? "3 administrations per week" : "ให้ยา 3 ครั้งต่อสัปดาห์");
         expect(rendered).toContain(locale === "en" ? "No doses during the final 1 day" : "งดยาในช่วง 1 วันสุดท้าย");
       }
     expect(input).toEqual(before);
@@ -3186,7 +3186,7 @@ describe("round59 partial facts and complete authored directions", () => {
     for (const locale of ["en", "th"]) {
       const text = formatSig(course, "long", { locale, realizationMode: "normalized" });
       expect.soft(text).toContain("after dialysis");
-      expect.soft(text).toContain(locale === "en" ? "3 administrations per 1 week" : "ให้ยา 3 ครั้งต่อช่วง 1 สัปดาห์");
+      expect.soft(text).toContain(locale === "en" ? "3 administrations per week" : "ให้ยา 3 ครั้งต่อสัปดาห์");
       expect.soft(text).toContain(locale === "en" ? "Repeat this schedule every 28 days" : "ทำซ้ำแผนการใช้ยานี้ทุก 28 วัน");
       expect.soft(text).toContain(offset === "startOffset"
         ? locale === "en" ? "Dosing starts 1 day after the period begins" : "เริ่มให้ยาหลังเริ่มรอบ 1 วัน"
@@ -4692,7 +4692,7 @@ describe("shared administration totals in current previews", () => {
     for (const input of views(capped)) for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale });
       expect(text).not.toMatch(/sharing its limits|ใช้ข้อจำกัดร่วมกัน/u);
-      expect(text).toContain(locale === "en" ? "maximum: 1 tablet per 1 day" : "สูงสุด 1 เม็ดต่อ 1 วัน");
+      expect(text).toContain(locale === "en" ? "maximum: 1 tablet per day" : "สูงสุด 1 เม็ดต่อวัน");
       expect(text).not.toMatch(/a total of/iu);
       expect(text).not.toContain("รวมทั้งชุด");
     }
@@ -5002,7 +5002,7 @@ describe("selected withholding occurrence realization", () => {
       }
       if (fixture.water) {
         expect.soft(en).toContain("Take with plenty of water.");
-        expect.soft(th).toContain("น้ำดื่มจำนวนมาก");
+        expect.soft(th).toContain("น้ำมาก ๆ");
         expect.soft(administration.additionalInstructions).toEqual(expect.arrayContaining([
           expect.objectContaining({ text: "Take with plenty of water" }),
           expect.objectContaining({ text: "do not take when having fever" })

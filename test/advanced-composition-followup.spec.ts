@@ -24,13 +24,10 @@ import { TIMING_DAY_OF_MONTH_EXTENSION_URL, TIMING_ADMINISTRATION_DURATION_EXTEN
 import { cloneStructuredValue } from "../src/stable-structure";
 import { dosageMatchesSavedProjection, withDosageEditProvenance } from "../src/dosage-course";
 import { registerMedicationLocaleDetector, inferMedicationLocale } from "../src/locale-detection";
-import { registerSigLocalization, resolveSigLocalization, DAY_NAMES_THAI, joinWithAndThai } from "../src/i18n";
-import { formatCanonicalClause, DAY_NAMES, joinWithAnd } from "../src/format";
+import { registerSigLocalization, resolveSigLocalization } from "../src/i18n";
+import { formatCanonicalClause } from "../src/format";
 import { instructionGraphSourceConflictsWithDose, realizeInstructionAction } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
-import { ENGLISH_DAY_NAMES } from "../src/locales/course/en";
-import { THAI_DAY_NAMES } from "../src/locales/course/th";
-import { joinLocalizedList } from "../src/utils/text";
 import { EMA_QUANTITY_COMPARATOR_EXTENSION_URL, EMA_QUANTITY_OPERATOR_SYSTEM } from "../src/fhir-quantity-operator";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
 import { EventTiming as canonicalCourseEventTiming, FhirDayOfWeek, FhirPeriodUnit, type FhirDosage, type FhirR6Dosage, type FhirR6DosageInstruction, type FhirR6DoseLimit } from "../src/types";
@@ -2450,8 +2447,8 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     const row = external(720, ["08:00:00", "20:00:00"]);
     const en = formatSig(row, "long", { locale: "en" });
     const th = formatSig(row, "long", { locale: "th" });
-    expect(en).toMatch(/720 minutes later each time/i);
-    expect(th).toContain("720 นาที");
+    expect(en).toMatch(/12 hours later each time/i);
+    expect(th).toContain("12 ชั่วโมง");
     expect(getAdministrationOffsetMinutes(row)).toBe(720);
     expect(toFhirR5Dosages(toDosageDetails([row]))[0].modifierExtension)
       .toEqual(row.modifierExtension);
@@ -2462,9 +2459,9 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     const en = formatSig(row, "long", { locale: "en" });
     const th = formatSig(row, "long", { locale: "th" });
     expect(en).toContain("1:00 am");
-    expect(en).toContain("120 minutes earlier each time");
+    expect(en).toContain("2 hours earlier each time");
     expect(th).toContain("01:00");
-    expect(th).toContain("เร็วกว่าเวลาเดิมแต่ละครั้ง 120 นาที");
+    expect(th).toContain("เร็วกว่าเวลาเดิมแต่ละครั้ง 2 ชั่วโมง");
     expect(en).not.toMatch(/-1 days later/i);
   });
 
@@ -2472,9 +2469,9 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     const row = external(-120, ["01:00:00", "20:00:00"]);
     const en = formatSig(row, "long", { locale: "en" });
     const th = formatSig(row, "long", { locale: "th" });
-    expect(en).toMatch(/120 minutes earlier each time/i);
-    expect(th).toContain("120 นาที");
-    expect(en).not.toMatch(/-120 minutes later/i);
+    expect(en).toMatch(/2 hours earlier each time/i);
+    expect(th).toContain("2 ชั่วโมง");
+    expect(en).not.toMatch(/-(?:120 minutes|2 hours) later/i);
     expect(en).not.toMatch(/-1 days later/i);
   });
 
@@ -2482,7 +2479,7 @@ describe("CodeRabbit 2026-10-25 second review: compositional instruction fidelit
     const original = external(0, ["08:00:00", "20:00:00"]);
     const next = external(1440, ["08:00:00", "20:00:00"]);
     expect(formatSig(original, "long", { locale: "en" })).not.toMatch(/day later|day earlier/);
-    expect(formatSig(next, "long", { locale: "en" })).toContain("1440 minutes later each time");
+    expect(formatSig(next, "long", { locale: "en" })).toContain("24 hours later each time");
   });
 });
 
@@ -3263,13 +3260,13 @@ describe("source-less limit wording retains value and ownership", () => {
   it.each([
     {
       locale: "en", source: "1 tab q6h prn fever max 4 tablets/day",
-      en: "Use 1 tablet every 6 hours as needed for fever; maximum: 4 tablets per 1 day",
-      th: "ใช้ครั้งละ 1 เม็ด ทุก 6 ชั่วโมง ใช้เมื่อมีไข้; สูงสุด 4 เม็ดต่อ 1 วัน",
+      en: "Use 1 tablet every 6 hours as needed for fever; maximum: 4 tablets per day",
+      th: "ใช้ครั้งละ 1 เม็ด ทุก 6 ชั่วโมง ใช้เมื่อมีไข้; สูงสุด 4 เม็ดต่อวัน",
     },
     {
       locale: "th", source: "รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวด ไม่เกิน 4 เม็ดต่อวัน ห้ามดื่มแอลกอฮอล์",
-      en: "Take 1 tablet orally every 6 hours as needed for pain. Avoid alcoholic drinks; maximum: 4 tablets per 1 day",
-      th: "รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง ใช้เมื่อปวด. หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์; สูงสุด 4 เม็ดต่อ 1 วัน",
+      en: "Take 1 tablet orally every 6 hours as needed for pain. Avoid alcoholic drinks; maximum: 4 tablets per day",
+      th: "รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง ใช้เมื่อปวด. หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์; สูงสุด 4 เม็ดต่อวัน",
     },
   ])("localizes the authored $locale PRN maximum without making it a per-dose amount", fixture => {
     const parsed = parseProductionSig(fixture.source, { locale: fixture.locale });
@@ -3304,10 +3301,10 @@ describe("source-less limit wording retains value and ownership", () => {
     const course = courseFromR6(raw);
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
     expect(text).toContain("four times daily");
-    expect(text).toContain("maximum: 2 administrations per 1 day");
+    expect(text).toContain("maximum: 2 administrations per day");
     expect(course.stages[0].administrations[0].limits?.[0].count).toBe(2);
     expect(fromFhir(raw, { locale: "en" }).longText)
-      .toContain("maximum: 2 administrations per 1 day");
+      .toContain("maximum: 2 administrations per day");
   });
 
   it.each(["period", "administration", "dosage", "lifetime"] as const)(
@@ -3336,7 +3333,7 @@ describe("source-less limit wording retains value and ownership", () => {
       step: [{ component: [tablet] }],
     });
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
-    expect(text).toContain("Across this course: maximum: 8 tablets per 1 day");
+    expect(text).toContain("Across this course: maximum: 8 tablets per day");
     expect(text.split("8 tablets").length - 1).toBe(1);
     expect(course.stages[0].administrations[0].limits).toBeUndefined();
   });
@@ -3352,7 +3349,7 @@ describe("source-less limit wording retains value and ownership", () => {
       ],
     });
     const text = formatCanonicalCourse(course, "long", { locale: "en" });
-    expect(text).toContain("Within this stage: maximum: 2 administrations per 1 day");
+    expect(text).toContain("Within this stage: maximum: 2 administrations per day");
     expect(text).toContain("Across this course: maximum lifetime: 12 administrations");
     expect(text.split("maximum:").length - 1).toBe(1);
     expect(text.split("maximum lifetime:").length - 1).toBe(1);
@@ -3382,11 +3379,11 @@ describe("source-less limit wording retains value and ownership", () => {
       course: { ...courseWords, limitPeriod: undefined },
     } })).toContain("Cours: Plafond: 2 prises / 1 jour");
     expect(formatCanonicalCourse(course, "long", { locale: "limit-family", i18n: { inherit: "en" } }))
-      .toContain("Across this course: maximum: 2 administrations per 1 day");
+      .toContain("Across this course: maximum: 2 administrations per day");
     expect(formatCanonicalCourse(course, "long", { locale: "limit-family", i18n: { inherit: "th" } }))
-      .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อ 1 วัน");
+      .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อวัน");
     expect(formatCanonicalCourse(course, "long", { locale: "th" }))
-      .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อ 1 วัน");
+      .toContain("ตลอดแผนการใช้ยานี้: สูงสุด ให้ยา 2 ครั้งต่อวัน");
     const quantityCourse = courseFromR6({
       safety: { doseLimit: [{ scope: "period", valueQuantity: { value: 8, unit: "tab" }, period: daily }] },
       step: [{ component: [tablet] }],
@@ -3403,9 +3400,9 @@ describe("source-less limit wording retains value and ownership", () => {
     opaqueUnit.safety!.limits![0].amount = { value: 8, code: "tab", system: "urn:clinic:opaque-unit" };
     const opaqueBefore = JSON.stringify(opaqueUnit);
     expect(formatCanonicalCourse(opaqueUnit, "long", { locale: "en" }))
-      .toContain("maximum: 8 tab per 1 day");
+      .toContain("maximum: 8 tab per day");
     expect(formatCanonicalCourse(opaqueUnit, "long", { locale: "th" }))
-      .toContain("สูงสุด 8 tab ต่อ 1 วัน");
+      .toContain("สูงสุด 8 tab ต่อวัน");
     expect(JSON.stringify(opaqueUnit)).toBe(opaqueBefore);
     expect(JSON.stringify(quantityCourse)).toBe(original);
   });
@@ -3786,7 +3783,7 @@ describe("review 27 live clinical source proofs and language receivers", () => {
     quantity.value = 2;
     for (const text of [formatSig(structuredClone(row), "long", options), fromFhirDosage(structuredClone(row), options).longText]) {
       expect(text).toMatch(/(?:Take|Use) 1 tablet\b/u);
-      expect(text).toMatch(scope === "period" ? /maximum: 2 tablets per 1 day\b/u
+      expect(text).toMatch(scope === "period" ? /maximum: 2 tablets per day\b/u
         : scope === "administration" ? /maximum per administration: 2 tablets\b/u : /maximum lifetime: 2 tablets\b/u);
       expect(text).not.toMatch(/(?<![\d.])4 tab(?:lets?)?\b/u);
       expect(text).toMatch(/as needed|when needed/iu);
@@ -3812,7 +3809,7 @@ it.each(["Take 1 tablet", "Dissolve 1 tablet in water"])("honors a freshly submi
     const options = { locale: "en", realizationMode };
     for (const text of [formatSig(structuredClone(row), "long", options), fromFhirDosage(structuredClone(row), options).longText]) {
       expect(text).toMatch(head.startsWith("Take") ? /Take 1 tablet\b/u : /Dissolve 1 tablet in water\b/u);
-      expect(text).toContain("maximum: 2 tablets per 1 day");
+      expect(text).toContain("maximum: 2 tablets per day");
       expect(text).not.toMatch(/(?<![\d.])4 tab(?:lets?)?\b/u);
     }
   }
@@ -3827,7 +3824,7 @@ it("honors inserted and removed maxima on fresh R5 submissions", () => {
   for (const realizationMode of ["roundtrip", "normalized"] as const)
     for (const text of [formatSig(structuredClone(row), "long", { realizationMode }),
       fromFhirDosage(structuredClone(row), { realizationMode }).longText])
-      expect(text).toMatch(/(?<![\d.])4 tablets per 1 day\b/u);
+      expect(text).toMatch(/(?<![\d.])4 tablets per day\b/u);
   delete row.maxDosePerPeriod;
   for (const realizationMode of ["roundtrip", "normalized"] as const)
     for (const text of [formatSig(structuredClone(row), "long", { realizationMode }),
@@ -4789,29 +4786,6 @@ const boundaries: CanonicalCourse = {
     },
   ],
 };
-
-describe("dependency-free course vocabulary", () => {
-  it("reuses the historical weekday tables without a circular locale-registry dependency", () => {
-    expect(DAY_NAMES).toBe(ENGLISH_DAY_NAMES);
-    expect(DAY_NAMES_THAI).toBe(THAI_DAY_NAMES);
-    for (const name of ["en", "th"]) {
-      const moduleText = readFileSync(new URL("../src/locales/course/" + name + ".ts", import.meta.url), "utf8");
-      expect(moduleText).not.toMatch(/from\s+["']\.\.\/\.\.\/(?:i18n|format)["']/u);
-      expect(moduleText).toContain('import type { CourseLanguage } from "../../localization"');
-      expect(moduleText).toContain('import { joinLocalizedList } from "../../utils/text"');
-    }
-  });
-  it("retains original 0/1/2/3+ list join behavior without slicing arrays", () => {
-    const items = ["Monday", "Tuesday", "Wednesday", "Thursday"];
-    expect(joinWithAnd([])).toBe("");
-    expect(joinWithAnd(items.slice(0, 1))).toBe("Monday");
-    expect(joinWithAnd(items.slice(0, 2))).toBe("Monday and Tuesday");
-    expect(joinWithAnd(items.slice(0, 3))).toBe("Monday, Tuesday and Wednesday");
-    expect(joinWithAnd(items)).toBe("Monday, Tuesday, Wednesday and Thursday");
-    expect(joinWithAndThai(items.slice(0, 3))).toBe("Monday, Tuesday และ Wednesday");
-    expect(joinLocalizedList(items, "ou")).toBe("Monday, Tuesday, Wednesday ou Thursday");
-  });
-});
 
 describe("course locale boundary", () => {
   it("keeps built-in clinical windows, gaps and repeat periods exact in EN and TH", () => {

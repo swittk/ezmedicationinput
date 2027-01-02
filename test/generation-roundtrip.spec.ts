@@ -3427,7 +3427,7 @@ describe("round37 interchange phase, limit and source ownership", () => {
       expect(text).toContain("1 g");
       expect(text).toContain("8:00 am");
       expect(text).toContain("across 3 sites");
-      expect(text).toContain("maximum: 2 g per 1 day");
+      expect(text).toContain("maximum: 2 g per day");
       expect(text).toContain(source);
     }
     expect(input).toEqual(before);
@@ -4816,7 +4816,7 @@ describe("round44 interop ownership", () => {
     row.text = "Use the dextrose carrier per the agreed infusion plan";
     const authored = persist(row);
     expect(dosageMatchesSavedProjection(row)).toBe(false);
-    const expected = "Infuse 20 mg once over 2 hours; maximum: 100 mg per 1 day; Rate: 100 mL dextrose / 2 h";
+    const expected = "Infuse 20 mg once over 2 hours; maximum: 100 mg per day; Rate: 100 mL dextrose / 2 h";
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const preview = "Current: " + expected + "; original directions: " + row.text;
       expect(formatSig(row, "long", { locale: "en", realizationMode })).toBe(preview);
@@ -5099,7 +5099,7 @@ describe("round45 public interop preservation", () => {
         expect(text).not.toContain(locale === "en" ? "below" : "ใต้หู");
         expect(text).toContain("1 g");
         expect(text).toContain(locale === "en" ? "8:00 am" : "08:00");
-        expect(text).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 g ต่อ 1 วัน");
+        expect(text).toContain(locale === "en" ? "maximum: 2 g per day" : "สูงสุด 2 g ต่อวัน");
         expect(text).toContain(source.text!);
       }
     }

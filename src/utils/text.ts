@@ -100,3 +100,10 @@ export function thaiText(strings: TemplateStringsArray, ...values: Array<string 
     text = joinThaiConstituents(joinThaiConstituents(text, values[index] ?? ""), strings[index + 1]);
   return text;
 }
+
+/** Elapsed offsets stay in hours across daylight-saving changes. */
+export function elapsedTimeText(minutes: number, unit: (code: string, value: number) => string | undefined): string {
+  const hours = minutes !== 0 && minutes % 60 === 0;
+  const value = Math.abs(hours ? minutes / 60 : minutes);
+  return value + " " + unit(hours ? "h" : "min", value);
+}

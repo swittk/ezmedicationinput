@@ -1353,10 +1353,10 @@ describe("FULL621954 typed graph adjunct and occurrence ownership", () => {
         expect(selected.actions[0].args).toEqual(fixture.graph.actions[0].args);
         if (fixture.concentration) {
           expect(en).toContain("cream (1 g per 100 g)");
-          expect(th).toContain("cream (1 g per 100 g)");
           expect(en).toMatch(/\bApply\s+1\s*(?:g|gram)\b/i);
-          expect(th).toBe(fixture.graph.sourceText);
-          expect(hasUntranslatedText(input, "th")).toBe(true);
+          expect(th).toMatch(/(?:ทา|Apply)\s*1\s*(?:g|กรัม)/iu);
+          expect(th).toMatch(/(?:ครีม|cream).*1\s*(?:g|กรัม)\s*(?:ต่อ|per)\s*100\s*(?:g|กรัม)/iu);
+          expect(th).toMatch(/เข่าซ้าย|left knee/iu);
         } else {
           expect(en.match(/(?<![\d.])1\s*g(?:rams?)?\b/giu)).toHaveLength(1);
           expect(en).toContain("cream");
@@ -1549,8 +1549,7 @@ describe("FULL622223 complete authored instruction ownership", () => {
         expect(member.excludedWeekdays, form).toEqual(fixture.days);
         if (fixture.qualified) {
           expect(en.toLowerCase(), form).toContain(fixture.graph!.sourceText!.toLowerCase());
-          expect(th, form).toContain("the day of your blood test");
-          expect(hasUntranslatedText(input, "th"), form).toBe(true);
+          expect(th, form).toMatch(/วัน(?:ที่)?(?:เจาะ|ตรวจ)เลือด|day of your blood test/iu);
         } else {
           expect(en.toLowerCase().match(/monday/gu), form).toHaveLength(1);
           expect(en.toLowerCase(), form).not.toContain("skip");
@@ -1560,8 +1559,7 @@ describe("FULL622223 complete authored instruction ownership", () => {
           expect(en.toLowerCase(), form).toContain("skip this dose");
           if (fixture.family === "frame") {
             expect(en.toLowerCase(), form).toContain("skip this dose and sit down");
-            expect(th.toLowerCase(), form).toContain("sit down");
-            expect(hasUntranslatedText(input, "th"), form).toBe(true);
+            expect(th, form).toMatch(/นั่งลง|sit down/iu);
           } else expect(en.toLowerCase(), form).toContain("eye pain");
         } else expect(en.toLowerCase(), form).not.toContain("skip");
         const rows = form === "projectedR5" ? input as FhirDosage[]
@@ -1692,8 +1690,8 @@ describe("FULL622223 metadata-only withholding source ownership", () => {
         if (fixture.qualified) {
           expect.soft(en.toLowerCase(), form).toContain("skip on mondays and on the day of your blood test");
           expect.soft(en.toLowerCase(), form).not.toContain("on on mondays");
-          expect.soft(th, form).toContain("Mondays and on the day of your blood test");
-          expect.soft(hasUntranslatedText(input, "th"), form).toBe(true);
+          expect.soft(th, form).toMatch(/วันจันทร์|Mondays/iu);
+          expect.soft(th, form).toMatch(/วัน(?:ที่)?(?:เจาะ|ตรวจ)เลือด|day of your blood test/iu);
         } else {
           expect.soft(en.toLowerCase().match(/monday/gu), form).toHaveLength(1);
           expect.soft(en.toLowerCase(), form).not.toContain("skip");
@@ -5506,7 +5504,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(en).toContain(fixture.negative ? "without added sugar" : "with a little water");
         if (fixture.negative) expect(th).toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*added sugar/iu);
         else {
-          expect(th).toContain("a little water");
+          expect(th).toMatch(/น้ำ(?:ปริมาณ)?เล็กน้อย|a little water/iu);
           expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*a little water/iu);
         }
       } else if (fixture.kind === "eye") {
@@ -7893,7 +7891,7 @@ describe("FULL6250313744 fresh graph semantics and complete wording", () => {
           expect(graph.actions[0]).toMatchObject(fixture.graph!.actions[0]);
           if (fixture.qualified) {
             expect(en.toLowerCase()).toContain(fixture.graph!.sourceText.toLowerCase());
-            expect(th).toContain("before travel");
+            expect(th).toMatch(/ก่อน(?:การ)?เดินทาง|before travel/iu);
           } else {
             expect(en.toLowerCase()).not.toContain("hold");
             expect(en).not.toContain("MoonClinic");

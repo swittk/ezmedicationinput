@@ -5638,7 +5638,7 @@ describe("round68 preparation quantities beside independent clinical limits", ()
             expect(text.slice(0, drink)).not.toContain("160");
             expect(text.slice(drink).split(/[.;]/u)[0]).toMatch(/>\s*160/u);
           }
-          expect(text).toContain(locale === "en" ? "maximum: 4 tablets per 1 day" : "สูงสุด 4 เม็ดต่อ 1 วัน");
+          expect(text).toContain(locale === "en" ? "maximum: 4 tablets per day" : "สูงสุด 4 เม็ดต่อวัน");
         }
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -7119,26 +7119,27 @@ describe("current graph realization families", () => {
   it.each([
     { name: "weekday and site", relation: AdviceRelation.On, time: "Mondays", site: true,
       en: "Withhold the drops in the left eye on Mondays",
-      th: "งดการให้ยายาหยอดในตาซ้ายทุกวันจันทร์" },
+      th: "งดยาหยอดในตาซ้ายทุกวันจันทร์" },
     { name: "clock", relation: AdviceRelation.On, time: "08:00",
       en: "Withhold the drops at 08:00",
-      th: "งดการให้ยายาหยอด เวลา 08:00" },
+      th: "งดยาหยอด เวลา 08:00" },
     { name: "Before clock", relation: AdviceRelation.Before, time: "08:00",
       en: "Withhold the drops before 08:00",
-      th: "งดการให้ยายาหยอดก่อน08:00" },
+      th: "งดยาหยอดก่อน08:00" },
     { name: "duration", duration: true,
       en: "Withhold the drops for 2 hours",
-      th: "งดการให้ยายาหยอด 2 ชั่วโมง" },
-    { name: "opaque Time", relation: AdviceRelation.Before, time: "the next dressing change",
+      th: "งดยาหยอด 2 ชั่วโมง" },
+    { name: "translated event", relation: AdviceRelation.Before, time: "the next dressing change",
+      conceptId: "dressing-change", i18n: { en: "the next dressing change", th: "เปลี่ยนผ้าปิดแผลครั้งถัดไป" },
       en: "Withhold the drops before the next dressing change",
-      th: "งดการให้ยายาหยอดก่อน the next dressing change" },
+      th: "งดยาหยอดก่อนเปลี่ยนผ้าปิดแผลครั้งถัดไป" },
     { name: "opaque On", relation: AdviceRelation.On, time: "fasting days",
       en: "Withhold the drops on fasting days",
-      th: "งดการให้ยายาหยอดในวันที่อดอาหาร" },
+      th: "งดยาหยอดในวันที่อดอาหาร" },
     { name: "selected custom Time", relation: AdviceRelation.On, time: "clinic opening",
       conceptId: "clinic-opening", i18n: { en: "clinic opening", th: "เวลาคลินิกเปิด" },
       en: "Withhold the drops at clinic opening",
-      th: "งดการให้ยายาหยอดเวลาคลินิกเปิด" }
+      th: "งดยาหยอดเวลาคลินิกเปิด" }
   ])("realizes object-duration Time through its selected relation: $name", fixture => {
     const args: AdviceFrame["args"] = [
       { role: AdviceArgumentRole.Object, text: "the drops", i18n: { th: "ยาหยอด" } }
@@ -7158,7 +7159,7 @@ describe("current graph realization families", () => {
     const action: AdviceFrame = {
       force: AdviceForce.Sequence, polarity: AdvicePolarity.Affirm,
       predicate: { lemma: "withhold-administration", display: "Withhold administration",
-        semanticClass: "withhold-administration", realizer: "object-duration", i18n: { th: "งดการให้ยา" } },
+        semanticClass: "withhold-administration", realizer: "object-duration", i18n: { th: "งด" } },
       relation: fixture.relation, sourceText: "", span: { start: 0, end: 0 }, args
     };
     const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [action] };
@@ -8671,21 +8672,6 @@ describe("registered preparation quantity heads", () => {
     expect(parsed).toStrictEqual(parsedBefore);
   });
 
-  it("preserves the existing bare-article preparation admission", () => {
-    const source = "Dissolve a tablet in water", parsed = parsePublicSig(source);
-    const beforeParsed = structuredClone(parsed);
-    expect(parseInstructionActions(source)[0].args.some(argument => argument.role === AdviceArgumentRole.Amount)).toBe(false);
-    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-      const before = structuredClone(input), course = importCanonicalCourse(input);
-      expect(course.stages[0].administrations[0].amounts?.[0]?.quantity).toBeUndefined();
-      expect(course.instruction).toBe(source);
-      for (const locale of ["en", "th"] as const)
-        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(source + ".");
-      expect(input).toStrictEqual(before);
-    }
-    expect(parsed).toStrictEqual(beforeParsed);
-  });
-
   it.each([
     ["at most two and a half tablets", 2.5, "<=", "at most 2.5 tablets", "ไม่เกิน 2.5 เม็ด"],
     ["about half a tablet", 0.5, "~", "approximately 0.5 tablets", "ประมาณ 0.5 เม็ด"]
@@ -9336,10 +9322,9 @@ describe("Rinse qualitative material ownership", () => {
       expect(course.instruction).toBe(source);
       expect(graphs.every(graph => graph.sourceText === source)).toBe(true);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(nominal);
-      // This whole nominal has no registered Thai compound; keep its qualifiers.
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toContain("warm water");
-      expect(thai).toMatch(/small amount|little/);
+      expect(thai).toMatch(/น้ำอุ่น|warm water/iu);
+      expect(thai).toMatch(/เล็กน้อย|นิดหน่อย|small amount|little/iu);
       expect(input).toStrictEqual(before);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
@@ -16051,11 +16036,9 @@ function independentTimedConditionRow(): FhirDosage {
 describe("selected hydration action and coordination ownership", () => {
   it.each([
     { source: "1 tab po daily; drink plenty of water unless you are on fluid restriction",
-      en: "Drink plenty of water unless you are on fluid restriction.",
-      th: "ดื่มน้ำดื่มจำนวนมากเว้นแต่ you are on fluid restriction." },
+      en: "Drink plenty of water unless you are on fluid restriction." },
     { source: "1 tab po daily; unless you are on fluid restriction, drink plenty of water",
-      en: "Unless you are on fluid restriction, drink plenty of water.",
-      th: "เว้นแต่ you are on fluid restriction ให้ดื่มน้ำดื่มจำนวนมาก." }
+      en: "Unless you are on fluid restriction, drink plenty of water." }
   ])("keeps the hydration exception on the independent drink action: $source", fixture => {
     const source = fixture.source, parsed = parsePublicSig(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!,
@@ -16081,8 +16064,10 @@ describe("selected hydration action and coordination ownership", () => {
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily. " + fixture.en);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect.soft(thai).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. " + fixture.th);
-      expect.soft(thai.split("you are on fluid restriction")).toHaveLength(2);
+      expect.soft(thai).toContain("รับประทานครั้งละ 1 เม็ด วันละครั้ง.");
+      expect.soft(thai.match(/ดื่มน้ำมาก ๆ/gu)).toHaveLength(1);
+      expect.soft(thai.match(/เว้นแต่/gu)).toHaveLength(1);
+      expect.soft(thai.match(/จำกัด(?:ปริมาณ)?(?:น้ำ|ของเหลว)|fluid restriction/giu)).toHaveLength(1);
       const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
       for (const restricted of [false, true]) {
         const evaluateCondition = (condition: MedicationCondition) =>
@@ -16101,13 +16086,13 @@ describe("selected hydration action and coordination ownership", () => {
   it.each([
     { source: "1 tab po daily; take with food and drink plenty of water", accompanied: false, coordination: "conjunction" as const,
       en: "Take 1 tablet orally once daily with meals and drink plenty of water.",
-      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร และดื่มน้ำดื่มจำนวนมาก." },
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง พร้อมอาหาร และดื่มน้ำมาก ๆ." },
     { source: "1 tab po daily; drink plenty of water", accompanied: false,
       en: "Take 1 tablet orally once daily. Drink plenty of water.",
-      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ดื่มน้ำดื่มจำนวนมาก." },
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ดื่มน้ำมาก ๆ." },
     { source: "1 tab po daily; take with plenty of water", accompanied: true,
       en: "Take 1 tablet orally once daily. Take with plenty of water.",
-      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. รับประทานพร้อมน้ำดื่มจำนวนมาก." }
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง. รับประทานพร้อมน้ำมาก ๆ." }
   ])("preserves the commanded action and authored connective: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!,

@@ -56,7 +56,7 @@ describe("clinical output meaning and wording", () => {
           period: expect.objectContaining({ value: 1, unit: "d" })
         })]));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain("สูงสุด 8 " + label + "ต่อ 1 วัน");
+        .toContain("สูงสุด 8 " + label + "ต่อวัน");
       expect(JSON.stringify(input)).toBe(saved);
     }
   });

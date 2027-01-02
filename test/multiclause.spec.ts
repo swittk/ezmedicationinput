@@ -2302,7 +2302,7 @@ describe("round 28: dirty PRN previews preserve authored reason qualifiers", () 
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const text = formatSig(row, "long", { locale: "en", realizationMode });
       expect(text).toContain("severe breakthrough pain when standing");
-      expect(text).toContain("maximum: 3 tablets per 1 day");
+      expect(text).toContain("maximum: 3 tablets per day");
     }
     expect(JSON.stringify(row)).toBe(edited);
     expect(row.text).toBe(source);
@@ -2729,7 +2729,7 @@ describe("round 31: conditional and qualified timing display", () => {
     };
     for (const locale of ["en", "th"]) {
       const text = formatSig(source, "long", { locale, realizationMode: "normalized" });
-      expect(text).toContain(locale === "en" ? "maximum: 4 tablets per 1 day" : "สูงสุด 4 เม็ดต่อ 1 วัน");
+      expect(text).toContain(locale === "en" ? "maximum: 4 tablets per day" : "สูงสุด 4 เม็ดต่อวัน");
       expect(text).not.toContain("If the limit is exceeded");
       expect(text).not.toContain("หากเกินขีดจำกัด");
     }
@@ -3345,7 +3345,7 @@ describe("round32 phase origin and numeric ownership audit", () => {
     const options = { locale: "en", realizationMode: "roundtrip" as const };
     expect(formatSig(row, "long", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(row, "long", options)).toContain("0 to 3 times daily");
-    expect(formatSig(row, "long", options)).toContain("maximum: 3 tablets per 1 day");
+    expect(formatSig(row, "long", options)).toContain("maximum: 3 tablets per day");
     row = structuredClone(row);
     row.timing!.repeat!.extension![0].valueInteger = 2;
     expect(canonicalFromFhir(row).schedule?.frequency).toBe(2);
@@ -3381,7 +3381,7 @@ describe("round32 live schedule modifier proof family", () => {
     expect(formatSig(row, "long", { realizationMode: "roundtrip" })).toBe(text);
     const initial = formatSig(row, "long", options);
     expect(initial).toContain(kind === "delay" ? "30 minutes later" : "days 1 and 8");
-    expect(initial).toContain("maximum: 2 tablets per 1 day");
+    expect(initial).toContain("maximum: 2 tablets per day");
     row = structuredClone(row);
     if (kind === "delay") row.modifierExtension![0].valueQuantity!.value = 60;
     else row.modifierExtension![0].extension![1].valueInteger = 15;
@@ -3391,7 +3391,7 @@ describe("round32 live schedule modifier proof family", () => {
     const warm = formatSig(row, "long", options);
     expect(warm).not.toBe(text);
     expect(warm).toBe(formatSig(JSON.parse(JSON.stringify(row)), "long", options));
-    if (kind === "delay") expect(warm).toContain("60 minutes later");
+    if (kind === "delay") expect(warm).toContain("1 hour later");
     else {
       expect(warm).toMatch(/days 1(?: and |, )15/u);
       expect(warm).not.toMatch(/days 1(?: and |, )8\b/u);
@@ -3733,7 +3733,7 @@ describe("review 21 current structured course preview", () => {
     const saved = JSON.stringify(raw);
     const [current, original] = formatSig(raw, "long", normalized).split("; original directions: ");
     expect(current).toContain("1 tablet twice daily");
-    expect(current).toContain("4 tablets per 1 day");
+    expect(current).toContain("4 tablets per day");
     expect(current).not.toContain("maximum 3");
     expect(original).toBe(raw.renderedInstruction);
     expect(JSON.stringify(raw)).toBe(saved);
@@ -3743,7 +3743,7 @@ describe("review 21 current structured course preview", () => {
     const batch = fromFhir({ safety: cap, step: [{ component: [tablet] }] }, normalized);
     for (const style of ["short", "long"] as const) {
       const text = formatParseBatch(batch, style, " | ");
-      expect(text).toContain(style === "long" ? "Across this course: maximum: 8 tablets per 1 day" : "Across this course: maximum: 8 tab / 1 day");
+      expect(text).toContain(style === "long" ? "Across this course: maximum: 8 tablets per day" : "Across this course: maximum: 8 tab / 1 day");
       expect(text.match(/8 tab/g)).toHaveLength(1);
     }
     const twoTablets: FhirR6Dosage = {
@@ -3772,7 +3772,7 @@ describe("review 21 current structured course preview", () => {
     ]) {
       expect(text).toMatch(/(?:^|[^\d.])2 tablets\b/i);
       expect(text).toMatch(/three times daily/i);
-      expect(text).toContain("8 tablets per 1 day");
+      expect(text).toContain("8 tablets per day");
       expect(text).not.toContain("twice daily");
     }
     expect(JSON.stringify(raw)).toBe(saved);
@@ -3826,17 +3826,17 @@ describe("review 21 current structured course preview", () => {
         const text = fromFhir(raw, normalized).longText;
         expect(text).toContain("If the limit is exceeded: " + action);
         expect(text.split(action)).toHaveLength(2);
-        if (numeric) expect(text).toContain("8 tablets per 1 day");
+        if (numeric) expect(text).toContain("8 tablets per day");
         if (scope === "component") {
           expect(text).not.toContain("Across this course:");
           expect(text).not.toContain("Within this stage:");
           const [firstComponent, secondComponent] = text.split("2 tablets");
           expect(firstComponent).toContain("1 tablet");
           expect(firstComponent).toContain(action);
-          if (numeric) expect(firstComponent).toContain("8 tablets per 1 day");
+          if (numeric) expect(firstComponent).toContain("8 tablets per day");
           expect(secondComponent).toBeDefined();
           expect(secondComponent).not.toContain(action);
-          expect(secondComponent).not.toContain("8 tablets per 1 day");
+          expect(secondComponent).not.toContain("8 tablets per day");
         }
         const thai = fromFhir(raw, { ...normalized, locale: "th" }).longText;
         expect(thai).toContain("หากเกินขีดจำกัด: " + action);
@@ -3844,15 +3844,15 @@ describe("review 21 current structured course preview", () => {
         if (scope === "stage") {
           const stageSection = text.split("Within this stage: ")[1]?.split(" then ")[0];
           expect(stageSection).toContain(action);
-          if (numeric) expect(stageSection).toContain("8 tablets per 1 day");
+          if (numeric) expect(stageSection).toContain("8 tablets per day");
           expect(text).not.toContain("Across this course:");
           expect(text.split(" then ")[0]).toContain(action);
           expect(text.split(" then ").slice(1).join(" then ")).not.toContain(action);
         }
         if (scope === "course") {
           for (const [rendered, label, exceeded, maximum] of [
-            [text, "Across this course: ", "If the limit is exceeded: ", "8 tablets per 1 day"],
-            [thai, "ตลอดแผนการใช้ยานี้: ", "หากเกินขีดจำกัด: ", "8 เม็ดต่อ 1 วัน"],
+            [text, "Across this course: ", "If the limit is exceeded: ", "8 tablets per day"],
+            [thai, "ตลอดแผนการใช้ยานี้: ", "หากเกินขีดจำกัด: ", "8 เม็ดต่อวัน"],
           ]) {
             const [administration, courseSafety] = rendered.split(label);
             expect(courseSafety).toContain(exceeded + action);
@@ -3867,7 +3867,7 @@ describe("review 21 current structured course preview", () => {
   it("recognizes a safety-only R6 header in both public entry points", () => {
     const raw = { safety: { ...cap, ifExceeded: "Call the clinic" } };
     expect(formatSig(raw, "long", normalized)).toBe(fromFhir(raw, normalized).longText);
-    expect(formatSig(raw, "long", normalized)).toContain("8 tablets per 1 day");
+    expect(formatSig(raw, "long", normalized)).toContain("8 tablets per day");
     expect(formatSig({ safety: { ifExceeded: "Call the clinic" } }, "long", normalized))
       .toContain("Across this course: If the limit is exceeded: Call the clinic");
   });
@@ -4420,7 +4420,7 @@ describe("round33 complete native amount and cadence previews", () => {
       timeOfDay: ["08:00:00", "20:00:00"], startOffset: { value: 1, unit: "d" } });
     for (const locale of ["en", "th"]) {
       const text = formatSig(raw, "long", { locale, includeTimesPerDaySummary: true });
-      expect(text).toContain(locale === "en" ? "2 administrations per 1 week" : "ให้ยา 2 ครั้งต่อช่วง 1 สัปดาห์");
+      expect(text).toContain(locale === "en" ? "2 administrations per week" : "ให้ยา 2 ครั้งต่อสัปดาห์");
       expect(text).toContain(locale === "en" ? "8:00 am" : "08:00");
       expect(text).toContain(locale === "en" ? "8:00 pm" : "20:00");
       expect(text).not.toMatch(/twice daily|วันละ 2 ครั้ง/u);
@@ -5106,7 +5106,7 @@ describe("round69 current structured preview ownership", () => {
     for (const input of [wire, rows]) for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale });
       expect(text).toContain("Per clinic protocol");
-      expect(text).toContain(locale === "en" ? "2 administrations per 1 week" : "2 ครั้งต่อช่วง 1 สัปดาห์");
+      expect(text).toContain(locale === "en" ? "2 administrations per week" : "2 ครั้งต่อสัปดาห์");
       expect(text).not.toMatch(/four times daily|วันละ 4 ครั้ง/);
     }
     expect(toDosageDetails(rows).step[0].component[0].timing?.code).toEqual(code);
@@ -5217,7 +5217,7 @@ describe("round74 source and timing authority", () => {
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const options = { locale: "en", realizationMode };
       for (const text of [formatSig(row, "long", options), fromFhirDosage(row, options).longText]) {
-        expect(text.split("; original directions:")[0]).toContain("maximum: 2 tablets per 1 day");
+        expect(text.split("; original directions:")[0]).toContain("maximum: 2 tablets per day");
         expect(text.split("; original directions:")[0]).not.toContain("maximum 4");
         if (realizationMode === "roundtrip") expect(text).toContain("original directions: " + source);
       }
@@ -5228,7 +5228,7 @@ describe("round74 source and timing authority", () => {
       expect(formatSig(input, "long", sourceReplay)).toBe("Take 1 tablet daily max 2 tablets per day");
       expect(fromFhirDosage(input, sourceReplay).longText).toBe("Take 1 tablet daily max 2 tablets per day");
       const localized = { locale: "en", realizationMode: "roundtrip" as const };
-      expect(formatSig(input, "long", localized)).toBe("Take 1 tablet orally once daily; maximum: 2 tablets per 1 day");
+      expect(formatSig(input, "long", localized)).toBe("Take 1 tablet orally once daily; maximum: 2 tablets per day");
       expect(fromFhirDosage(input, localized).longText).toBe(formatSig(input, "long", localized));
     }
     expect(JSON.stringify(row)).toBe(before);

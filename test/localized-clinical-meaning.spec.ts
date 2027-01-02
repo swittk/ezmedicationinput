@@ -2654,10 +2654,10 @@ describe("administration delay before independent advice", () => {
     for (const input of views(source)) {
       const en = normalized(input, "en"), th = normalized(input, "th");
       expect(en).toContain("1:30 am");
-      expect(en).toContain("60 minutes later each time");
+      expect(en).toContain("1 hour later each time");
       expect(en).not.toContain("2:30 am");
       expect(th).toContain("01:30");
-      expect(th).toContain("ช้ากว่าเวลาเดิมแต่ละครั้ง 60 นาที");
+      expect(th).toContain("ช้ากว่าเวลาเดิมแต่ละครั้ง 1 ชั่วโมง");
       expect(nextDueDoses(input, { orderedAt: "2026-03-08T00:00:00-05:00",
         from: "2026-03-08T00:00:00-05:00", timeZone: "America/New_York", limit: 1 }))
         .toEqual(["2026-03-08T03:30:00-04:00"]);
@@ -3168,7 +3168,7 @@ describe("PRN wording retains independently selected spatial specificity", () =>
             expect(en).toContain(fixture.text.replace("near eye", "near the left eye"));
             expect(en.split("near")).toHaveLength(2);
             expect(th.split("ใกล้")).toHaveLength(2);
-            if (fixture.text.startsWith("severe")) expect(th).toContain("severe");
+            if (fixture.text.startsWith("severe")) expect(th).toMatch(/รุนแรง|severe/iu);
           }
         }
         expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].asNeededFor).toEqual([reason]);
@@ -4494,13 +4494,16 @@ describe("review691 retained activity, boundary, and location facts", () => {
       const en = normalized(input), th = normalized(input, "th");
       if (fixture.source) {
         expect(en).toContain(fixture.source);
-        expect(th).toContain(fixture.source);
+        expect(th).toMatch(/ด้านใน|medial to/iu);
+        expect(th).toMatch(/ทำเครื่องหมาย|clinician-marked/iu);
+        expect(th).toMatch(/เข่าซ้าย|left knee/iu);
       } else if (fixture.relation === "around") {
         expect(en).toContain("around the left knee");
         expect(th).toContain("รอบเข่าซ้าย");
       } else {
         expect(en).toContain("medial to Left knee");
-        expect(th).toContain("medial to เข่าซ้าย");
+        expect(th).toMatch(/ด้านใน|medial to/iu);
+        expect(th).toContain("เข่าซ้าย");
       }
       expect(projectCanonicalCourse(native).fhirNext.step[0].component[0].site).toEqual(source.step[0].component[0].site);
     }

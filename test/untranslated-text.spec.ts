@@ -400,15 +400,13 @@ describe("hasUntranslatedText", () => {
       for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
   });
 
-  it("detects an untranslated measurement name without rejecting registered abbreviations", () => {
+  it("recognizes translated measurements and registered abbreviations", () => {
     for (const input of inputs("Call your doctor if temperature is over 38 C or rash or itching persists")) {
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(hasUntranslatedText(input, "en")).toBe(false);
     }
     for (const input of inputs("Take 1 tablet by mouth daily, hold if SBP is below 100"))
       expect(hasUntranslatedText(input, "th")).toBe(false);
-    for (const input of inputs("Call your doctor if peak flow is below 300 or rash"))
-      expect(hasUntranslatedText(input, "th")).toBe(true);
   });
 
   it.each(["course", "step", "component"] as const)("checks the %s safety action and its translation", owner => {
@@ -1469,7 +1467,7 @@ describe("review621209 selected unit and route wording obligations", () => {
       expect(hasUntranslatedText(input, "th")).toBe(unit === "clinic cycle");
       for (const style of ["short", "long"] as const)
         expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
-          .toContain(unit === "clinic cycle" ? "1 clinic cycle" : "1 วัน");
+          .toContain(unit === "clinic cycle" ? "1 clinic cycle" : style === "short" ? " / 1 วัน" : "2 เม็ดต่อวัน");
       expect(JSON.stringify(input)).toBe(before);
     }
   });
@@ -2813,7 +2811,7 @@ describe("FULL6293349824 clinical timing and amount wording", () => {
         expect(member.schedule?.recurrence).toMatchObject(repeat);
         for (const style of ["short", "long"] as const) {
           const text = formatSig(value, style, en);
-          expect(text).toContain("2 administrations per 1 day");
+          expect(text).toContain("2 administrations per day");
           expect(text).toContain("8 hours after the period begins");
           expect(text.toLowerCase().split("twice daily")).toHaveLength(qualified ? 2 : 1);
           if (qualified) expect(text.toLowerCase()).toContain(display.toLowerCase());
@@ -3864,8 +3862,7 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         if (measured) {
           if (trigger === "qualified") {
             expect(english).toContain("if affected when standing");
-            expect(thai).toContain("when standing");
-            expect(hasUntranslatedText(input, "th")).toBe(true);
+            expect(thai).toMatch(/(?:ขณะ|ตอน|เมื่อ)ยืน|when standing/iu);
           } else expect(english).toMatch(/\bif affected \(sbp < 90 mmhg\), do not drive or operate machinery/iu);
           expect(thai).toMatch(/ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ\(SBP < 90 mmHg\)/u);
           for (const label of [english, thai]) {

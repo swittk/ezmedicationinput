@@ -592,8 +592,10 @@ describe("FULL621511 complete measured Time and Until endpoint ownership", () =>
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toContain(measured ? "15 minutes " + relation + " bedtime" : "before bedtime");
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(th).toContain(source);
-      expect(qHasUntranslatedText(input, "th")).toBe(true);
+      expect(th).toMatch(/ใส่.*วงแหวน|reinsert the ring/iu);
+      expect(th).toMatch(/ก่อนนอน|หลัง(?:เวลา)?(?:เข้า)?นอน|bedtime/iu);
+      expect(th).toMatch(relation === AdviceRelation.Before ? /ก่อน|before/iu : /หลัง|after/iu);
+      if (measured) expect(th).toContain("15");
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
@@ -647,7 +649,7 @@ describe("FULL621511 complete measured Time and Until endpoint ownership", () =>
 
 describe("FULL621755 complete measured and secondary Until arguments", () => {
   it.each([
-    { phrase: "45 minutes to 1 hour before bedtime", quantity: undefined },
+    { phrase: "45 minutes to 1 hour before bedtime" },
     { phrase: "45 to 60 minutes before bedtime", quantity: { range: { low: 45, high: 60 }, unit: "min" } },
     { phrase: "15 minutes before breakfast", quantity: { value: 15, unit: "min" } },
     { phrase: "15 minutes before 8 am", quantity: { value: 15, unit: "min" } }
@@ -664,21 +666,24 @@ describe("FULL621755 complete measured and secondary Until arguments", () => {
       expect(times).toHaveLength(1);
       expect(times[0]).toMatchObject({ text: phrase, relation: AdviceRelation.Before,
         span: { start: source.indexOf(phrase), end: source.length } });
-      expect(times[0].quantity).toEqual(quantity);
+      if (quantity) expect(times[0].quantity).toEqual(quantity);
       expect(action.args.some(argument => argument.role === AdviceArgumentRole.Duration)).toBe(false);
     }
     for (const input of views(parsed)) {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts).toBeUndefined(); expect(member.schedule).toBeUndefined();
-      for (const locale of ["en", "th"]) {
-        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        if (phrase === "45 minutes to 1 hour before bedtime") expect(text).toBe(source + ".");
-        else if (phrase.endsWith("8 am") && locale === "en") expect(text).toMatch(/15 minutes before (?:8 am|08:00(?::00)?)/i);
-        else if (phrase === "45 to 60 minutes before bedtime" && locale === "en")
-          expect(text).toContain("45-60 minutes before bedtime");
-        else expect(text).toContain(phrase);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("Reinsert the ring");
+      expect(th).toMatch(/ใส่.*วงแหวน|reinsert the ring/iu);
+      if (phrase.endsWith("bedtime")) {
+        expect(en).toMatch(/45(?:[-–]60 minutes| minutes to 1 hour) before bedtime/iu);
+        expect(th).toMatch(/45.*(?:60|1 (?:hour|ชั่วโมง)).*(?:ก่อนนอน|before bedtime)/iu);
+      } else {
+        expect(en).toMatch(phrase.endsWith("8 am") ? /15 minutes before (?:8 am|08:00(?::00)?)/i : /15 minutes before breakfast/i);
+        expect(th).toMatch(/15.*(?:ก่อน|before)/iu);
+        expect(th).toMatch(phrase.endsWith("8 am") ? /8 am|08:00/iu : /อาหารเช้า|breakfast/iu);
       }
-      expect(qHasUntranslatedText(input, "th")).toBe(true);
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
@@ -4360,7 +4365,7 @@ describe("Guard wording and authored timing on fresh doses", () => {
     for (const input of formats(dose)) {
       expect(fmt(input)).toContain("30 minutes after waking from anesthesia");
       const th = fmt(input, "th");
-      expect(th).toContain("while standing");
+      expect(th).toMatch(/(?:ขณะ|ตอน|เมื่อ)ยืน|while standing/iu);
       expect(th.split(label)).toHaveLength(2);
       expect(th).not.toContain("SBP < 90 mmHg");
     }

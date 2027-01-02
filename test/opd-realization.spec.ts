@@ -1247,7 +1247,7 @@ describe("round36 live predicate and explicit amountless primary controls", () =
     const before = JSON.stringify({ row, sourced });
     expect(formatSig(sourced, "long", { realizationMode: "roundtrip" })).toBe(source);
     expect(formatSig(sourced, "long", { locale: "en", realizationMode: "roundtrip" }))
-      .toBe("Apply 1 g topically once daily to the skin where skin is itchy; maximum: 2 g per 1 day");
+      .toBe("Apply 1 g topically once daily to the skin where skin is itchy; maximum: 2 g per day");
     for (const current of [row, toFhirR5Dosages(toDosageDetails([row]))[0]]) {
       expect(current.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
       expect(current.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
@@ -1263,7 +1263,7 @@ describe("round36 live predicate and explicit amountless primary controls", () =
         expect(text).toMatch(locale === "en" ? /to the skin where skin is itchy/u : /ผิวหนัง.*skin is itchy/u);
         expect(text).toMatch(locale === "en" ? /1 g/u : /1 (?:g|กรัม)/u);
         expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
-        expect(text, JSON.stringify({ locale, realizationMode, text })).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 g ต่อ 1 วัน");
+        expect(text, JSON.stringify({ locale, realizationMode, text })).toContain(locale === "en" ? "maximum: 2 g per day" : "สูงสุด 2 g ต่อวัน");
       }
     expect(sourced.text).toBe(source);
     expect(restriction.extension!.find(item => item.url === "sourceText")!.valueString).toBe("where skin is itchy");
@@ -3951,16 +3951,16 @@ describe("review cbb current preview ownership", () => {
 
   it.each([
     { code: "15054000", unit: undefined, expected: {
-      en: { short: "2 tab / 1 day", long: "2 tablets per 1 day" },
-      th: { short: "2 เม็ด / 1 วัน", long: "2 เม็ดต่อ 1 วัน" }
+      en: { short: "2 tab / 1 day", long: "2 tablets per day" },
+      th: { short: "2 เม็ด / 1 วัน", long: "2 เม็ดต่อวัน" }
     } },
     { code: "15054000", unit: "clinic tablets", expected: {
-      en: { short: "2 clinic tablets / 1 day", long: "2 clinic tablets per 1 day" },
-      th: { short: "2 clinic tablets / 1 วัน", long: "2 clinic tablets ต่อ 1 วัน" }
+      en: { short: "2 clinic tablets / 1 day", long: "2 clinic tablets per day" },
+      th: { short: "2 clinic tablets / 1 วัน", long: "2 clinic tablets ต่อวัน" }
     } },
     { code: "clinic-unit", unit: undefined, expected: {
-      en: { short: "2 clinic-unit / 1 day", long: "2 clinic-unit per 1 day" },
-      th: { short: "2 clinic-unit / 1 วัน", long: "2 clinic-unit ต่อ 1 วัน" }
+      en: { short: "2 clinic-unit / 1 day", long: "2 clinic-unit per day" },
+      th: { short: "2 clinic-unit / 1 วัน", long: "2 clinic-unit ต่อวัน" }
     } }
   ])("realizes the current limit unit $code without rewriting its supplied Quantity", ({ code, unit, expected }) => {
     const quantity = { value: 2, system: "http://standardterms.edqm.eu", code, ...(unit ? { unit } : {}), extension: [note] };
@@ -4026,10 +4026,10 @@ describe("review cbb current preview ownership", () => {
       expect(en).toContain("May cause dizziness if taken without food");
       expect(en).not.toContain("as needed");
       expect(en).not.toContain("Take without food");
-      expect(th).toContain("taken without food");
       expect(en.split("; original directions:")[0]).toContain("May cause dizziness if taken without food");
-      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะถ้า taken without food");
-      expect(th.match(/taken without food/gu)).toHaveLength(1);
+      expect(th.split("; ข้อความเดิม:")[0]).toMatch(/อาจ.*เวียนศีรษะ.*ถ้า/u);
+      expect(th.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+      expect(th).toMatch(/ท้องว่าง|ไม่ได้.*อาหาร|ไม่.*พร้อมอาหาร|without food/iu);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(course.instruction).toBe(source);
       expect(view).toEqual(before);
@@ -4048,7 +4048,10 @@ describe("review cbb current preview ownership", () => {
         else expect(codes).toContain("419822006");
         const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
-        if (qualified) { expect(en).toContain("before taking this medicine"); expect(th).toContain("taking this medicine"); }
+        if (qualified) {
+          expect(en).toContain("before taking this medicine");
+          expect(th).toMatch(/ก่อน.*(?:รับประทานยา|กินยา|ใช้ยา|taking this medicine)/iu);
+        }
         expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         expect(course.instruction).toBe(source);
         expect(view).toEqual(before);

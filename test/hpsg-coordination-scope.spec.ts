@@ -490,7 +490,7 @@ describe('HPSG coordination cadence scope', () => {
       expect(en).not.toMatch(/^Drink water|then drink water/i);
       expect(th).not.toContain("จากนั้นดื่มน้ำ");
       expect(en).toContain("only if you can drink water");
-      expect(th).toContain("you can drink water");
+      expect(th).toMatch(/เฉพาะเมื่อ.*(?:ดื่มน้ำได้|can drink water)/iu);
       if (outsideActions[0] === "call") expect(en).toContain("Call the clinic.");
       if (outsideActions[0] === "drink") expect(en).toMatch(/Drink 100 m[Ll] water\./);
       const query = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", limit: 3 };
@@ -2003,12 +2003,12 @@ describe("condition and successor timing ownership", () => {
 
   it.each([
     { suffix: "call the clinic if you have vomited no more than once in 24 hours.",
-      condition: "if you have vomited no more than once in 24 hours", th: "ถ้า you have vomited no more than once in 24 hours", kind: "if" },
+      condition: "if you have vomited no more than once in 24 hours", kind: "if" },
     { suffix: "when you have vomited no more than once in 24 hours, call the clinic.",
-      condition: "when you have vomited no more than once in 24 hours", th: "เมื่อ you have vomited no more than once in 24 hours", kind: "when" },
+      condition: "when you have vomited no more than once in 24 hours", kind: "when" },
     { suffix: "call the clinic if you have taken no more than 1 tablet in 24 hours.",
-      condition: "if you have taken no more than 1 tablet in 24 hours", th: "ถ้า you have taken no more than 1 tablet in 24 hours", kind: "if" }
-  ])("keeps counseling history out of the medication ceiling: $suffix", ({ suffix, condition, th, kind }) => {
+      condition: "if you have taken no more than 1 tablet in 24 hours", kind: "if" }
+  ])("keeps counseling history out of the medication ceiling: $suffix", ({ suffix, condition, kind }) => {
     const source = "When SBP > 160, take 1 tablet every 6 hours for 2 days, maximum 2 tablets/day; " + suffix;
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     const predicate = { kind: "measurement", name: "sbp", operation: "gt", value: 160 };
@@ -2049,8 +2049,16 @@ describe("condition and successor timing ownership", () => {
       for (const locale of ["en", "th"] as const) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(preview).toContain("SBP > 160");
-        expect(preview.toLowerCase()).toContain(locale === "th" ? th : condition);
-        expect(preview).toContain(locale === "en" ? "maximum: 2 tablets per 1 day" : "สูงสุด 2 เม็ดต่อ 1 วัน");
+        if (locale === "en") expect(preview.toLowerCase()).toContain(condition);
+        else {
+          expect(preview).toContain("โทรติดต่อคลินิก");
+          expect(preview).toContain(kind === "if" ? "ถ้า" : "เมื่อ");
+          expect(preview).toMatch(/24 (?:ชั่วโมง|hours)/u);
+          expect(preview).toMatch(condition.includes("vomited")
+            ? /อาเจียนไม่เกิน (?:1|หนึ่ง) ครั้ง|vomited no more than once/iu
+            : /ไม่เกิน 1 เม็ด|taken no more than 1 tablet/iu);
+        }
+        expect(preview).toContain(locale === "en" ? "maximum: 2 tablets per day" : "สูงสุด 2 เม็ดต่อวัน");
       }
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
@@ -2202,7 +2210,7 @@ describe("condition and successor timing ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily at 8:00 am for 2 days only if it is a dialysis day. Call the clinic.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ it is a dialysis day. โทรติดต่อคลินิก.");
+        .toMatch(/รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ.*(?:ฟอกไต|ฟอกเลือด|dialysis).*โทรติดต่อคลินิก/u);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
@@ -4002,7 +4010,7 @@ describe("clinical guard complement ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally only if you tolerate drinking water.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด เฉพาะเมื่อ you tolerate drinking water.");
+        .toMatch(/รับประทานครั้งละ 1 เม็ด เฉพาะเมื่อ.*(?:ดื่มน้ำได้|tolerate drinking water)/iu);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(parsed.fhir[0].text).toBe(source);

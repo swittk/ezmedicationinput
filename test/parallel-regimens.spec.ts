@@ -6772,7 +6772,7 @@ describe("selected inherited Activity final segment", () => {
         expect(thai).not.toContain("after dialysis");
         if (suffix.includes("water")) {
           expect(english).toContain("plenty of water");
-          expect(thai).toContain("น้ำดื่มจำนวนมาก");
+          expect(thai).toContain("น้ำมาก ๆ");
         }
       }
     }

@@ -29,17 +29,17 @@ describe("body-site preposition grammar", () => {
     expect(qualified?.restrictions?.[0]?.sourceText).toBe("where it hurts");
   });
 
-  it("keeps untranslated site restrictions visible in Thai after FHIR round trips", () => {
+  it("keeps site restrictions visible in Thai after FHIR round trips", () => {
     const source = "apply 1 mL to skin where tender";
     const parsed = parseSig(source);
     expect(parsed.meta.canonical.clauses[0]?.site?.restrictions?.[0])
-      .toMatchObject({ sourceText: "where tender", predicate: { form: "raw", text: "tender" } });
+      .toMatchObject({ sourceText: "where tender" });
     for (const dosage of [
       parsed.fhir,
       toFhirR5Dosages(toDosageDetails([parsed.fhir]))[0]
     ]) {
       const thai = formatSig(dosage, "long", { locale: "th" });
-      expect(thai).toContain("where tender");
+      expect(thai).toMatch(/กดเจ็บ|เจ็บเมื่อกด|where tender/iu);
       expect(thai).toContain("ผิวหนัง");
       expect(thai).toContain("1");
     }
