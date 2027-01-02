@@ -304,6 +304,12 @@
         "en": "until",
         "th": "จนกว่า"
       },
+      "realizationProfiles": {
+        "event": {
+          "en": "until",
+          "th": "จนถึง"
+        }
+      },
       "semanticClass": "temporal",
       "grammar": {
         "preposedAction": true,

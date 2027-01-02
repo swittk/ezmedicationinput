@@ -159,7 +159,7 @@ describe("general withholding instructions", () => {
           [visit.time.slice(8, 16), visit.administration.amounts?.[0]?.quantity?.value])).toEqual(allowed ? [
           ["05T06:00", 2], ["05T15:00", 3], ["06T06:00", 2], ["06T15:00", 3]
         ] : []);
-        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed ? 10 : 0);
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed === false ? 0 : 10);
       }
     }
   });
@@ -174,7 +174,7 @@ describe("general withholding instructions", () => {
           const times = nextDueDoses(value, options).map(time => time.slice(8, 16));
           expect(times).toEqual(["05T08:00", "06T08:00", "07T08:00", "08T08:00", "09T08:00",
             ...(allowed ? ["10T06:00", "10T15:00"] : [])]);
-          expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : 5);
+          expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed === false ? 5 : 10);
         }
       }
     }
@@ -199,7 +199,7 @@ describe("general withholding instructions", () => {
         expect(visits.filter(time => time < "2027-01-06T23:00").slice(0, 2).map(time => time.slice(8, 16)))
           .toEqual(allowed ? ["05T06:00", "05T15:00"] : heldDue);
         if (!allowed && !heldTotal) expect(visits[0].slice(8, 16)).toBe("07T06:00");
-        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed ? 10 : heldTotal);
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed === false ? heldTotal : 10);
       }
     }
   });
@@ -224,7 +224,7 @@ describe("general withholding instructions", () => {
         const options = { ...query, evaluateCondition: () => allowed };
         expect(nextDueDoses(value, options).slice(5).map(time => time.slice(8, 16)))
           .toEqual(allowed ? ["10T06:00", "10T15:00"] : []);
-        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : 5);
+        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed === false ? 5 : 10);
       }
     }
   });

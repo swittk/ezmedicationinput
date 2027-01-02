@@ -2973,7 +2973,8 @@ function realizeAction(
         }
         break;
       case AdviceArgumentRole.Activity:
-        if (additionalActivity || independentTemporal || arg.relation !== frame.relation)
+        // "Hold insulin before dialysis": an object-and-duration action has no other place for its event.
+        if (additionalActivity || independentTemporal || arg.relation !== frame.relation || realizerKey === "object-duration")
           adjunct = relationHasSemanticClass(temporalRelation, "temporal");
         break;
       case AdviceArgumentRole.Result:
@@ -3240,7 +3241,12 @@ function realizeAction(
       const temporalPhrase = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
-        localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
+        // "Until after dialysis" keeps the limit that the frame holds beside the event's own relation.
+        adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration" &&
+          frame.relation === AdviceRelation.Until && adjunct.relation !== AdviceRelation.Until
+          ? localizeAdviceRelation(AdviceRelation.Until, locale, "event") : undefined,
+        localizeAdviceRelation(adjunct.relation!, locale,
+          adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration" ? "event" : undefined) ?? adjunct.relation, value
       ]);
       if (!temporalPhrase) continue;
       // A primary administration's regimen and site must precede a separate

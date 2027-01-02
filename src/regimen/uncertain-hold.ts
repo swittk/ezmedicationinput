@@ -252,6 +252,21 @@ export function boundedHold(member: CanonicalAdministration) {
   }
 }
 
+/** Conditions that withhold a dose: "do not take if dizzy" and "unless dizzy"
+ * are the same typed fact. A requirement such as "only if dizzy" is not listed,
+ * and neither is an "otherwise" dose, which negates another dose's requirement. */
+export function standingHolds(course: CanonicalCourse): Set<MedicationCondition> {
+  const holds = new Set<MedicationCondition>();
+  for (const stage of course.stages) {
+    const parts: MedicationCondition[] = [];
+    for (const { predicate } of stage.administrations)
+      if (predicate) parts.push(...(predicate.kind === "all" ? predicate.conditions : [predicate]));
+    for (const part of parts)
+      if (part.kind === "not" && !parts.some(other => equalStructuredValues(other, part.condition))) holds.add(part);
+  }
+  return holds;
+}
+
 /** Holds written in this stage, once each even when several rows repeat them. */
 function stageHolds(stage: CanonicalStage): Array<UncertainHold & { owner: CanonicalAdministration }> {
   const holds: Array<UncertainHold & { owner: CanonicalAdministration }> = [];
@@ -315,16 +330,16 @@ function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => re
 
 /** A held position asks the caller about the stated condition itself. */
 export function holdEvaluator(
-  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>, timeZone = "UTC"
+  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>, timeZone = "UTC", supply = false
 ): NonNullable<NextDueDoseOptions["evaluateCondition"]> {
   return function allowed(condition, at): boolean | undefined {
     const guard = guards.get(condition);
     if (!guard) return evaluate(condition, at);
     if (guard.base && allowed(guard.base, at) !== true) return false;
     if (guard.days.length && !arrayIncludes(guard.days, getLocalWeekday(new Date(at), timeZone))) return true;
-    // An unknown answer stays unknown: it does not confirm the dose.
+    // An unknown answer does not confirm the dose, but the dose may still be needed.
     const held = evaluate(guard.condition, at);
-    return held === undefined ? undefined : !held;
+    return held === undefined ? supply || undefined : !held;
   };
 }
 

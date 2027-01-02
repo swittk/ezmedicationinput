@@ -2750,12 +2750,6 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return localized ? `${relation}${lead}${localized}` : undefined;
   },
   prefersAuthoredAction(frame, locale, translateArgument) {
-    // "Hold insulin before dialysis": the composed hold has no place for the event.
-    // Its own words stand in only when they name that event.
-    if ((frame.predicate.lemma === "hold" || frame.predicate.semanticClass === "withhold-administration") &&
-        frame.sourceText && inferMedicationLocale(frame.sourceText, "en") !== "th" &&
-        frame.args.some(argument => argument.role === AdviceArgumentRole.Activity && frame.sourceText!.includes(argument.text) &&
-          (argument.relation === frame.relation || frame.relation === AdviceRelation.Until))) return true;
     return frame.args.some(argument => {
       if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
       if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
