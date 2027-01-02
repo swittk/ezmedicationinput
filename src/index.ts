@@ -179,7 +179,7 @@ import {
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
 import { dailyPositionConflict } from "./execution/engine";
-import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getAdministrationOffsetMinutes, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
+import { canonicalFromFhir, canonicalToFhir, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, createEmptyCanonicalClause, getAdministrationOffsetMinutes, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { OPENING_NEGATION, resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
@@ -1518,7 +1518,8 @@ export function formatSigBatch(
   let completeSentences=style==="long"&&options?.separator===undefined;
   const delayed=dosages.map(dosage=>({delayMinutes:dosage.modifierExtension?.length?getAdministrationOffsetMinutes(dosage):undefined,
     predicate:dosage.modifierExtension?.find(entry=>entry.url===DOSAGE_CONDITION_R5_URL),
-    asNeeded:dosage.asNeeded||Boolean(dosage.asNeededFor?.length),
+    asNeeded:dosage.asNeeded||Boolean(dosage.asNeededFor?.length),asNeededFor:dosage.asNeededFor,
+    cycleDays:dosage.modifierExtension?.find(entry=>entry.url===CYCLE_DAY_ELIGIBILITY_EXTENSION_URL),
     excludedWeekdays:dosage.extension?.find(entry=>entry.url===DOSAGE_EXCLUDED_WEEKDAYS_R5_URL),
     excludedDates:dosage.modifierExtension?.find(entry=>entry.url===DOSAGE_EXCLUDED_DATES_R5_URL),
     schedule:{recurrence:dosage.timing?.repeat,code:dosage.timing?.code,explicitEvents:dosage.timing?.event}}));
@@ -2039,7 +2040,10 @@ function buildParseResult(
   const openNegation = (guard?.kind === "any" || guard?.kind === "all") && (guard.conditions[0]?.kind === "not" || guard.conditions[0]?.kind === "state" && !guard.conditions[0].finding &&
       OPENING_NEGATION.test(guard.conditions[0].name)) &&
     guard.conditions.slice(1).every(value => value.kind === "state" && value.expected);
-  const wordsAnotherLanguage = Boolean(options?.locale) && !openNegation && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
+  // "Use caution when driving": a reason written straight after another instruction can belong to that instruction.
+  const sharedReason = clause.prn?.reason && clause.evidence.some(item => item.lexicalCategory === "prn" && item.spans.some(span =>
+    clause.instructionGraph?.actions.some(action => action.span.end <= span.start && !clause.rawText.slice(action.span.end, span.start).trim())));
+  const wordsAnotherLanguage = Boolean(options?.locale) && !openNegation && !sharedReason && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
     baseLanguageTag(options!.locale!) !== medicationSourceLocale(clause.rawText, options!.locale);
   const retainsSourceText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||

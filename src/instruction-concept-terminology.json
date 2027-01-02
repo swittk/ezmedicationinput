@@ -1272,7 +1272,7 @@
     },
     {
       "code": "fasting",
-      "role": "activity",
+      "role": "condition",
       "display": "fasting",
       "i18n": { "th": "อดอาหาร" },
       "aliases": ["fasting", "อดอาหาร"]

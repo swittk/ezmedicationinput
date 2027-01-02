@@ -81,7 +81,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   EVENT_ARTICLE_TOKENS
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording, lowerWords } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording, lowerWords, isMedicationDosageFormConcept } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -2604,7 +2604,10 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
 /** A prohibition that states its own negation keeps its sentence when the frame misses part of its time,
  * or places an object it cannot name around an event: "do not eat 2 hours before surgery". */
 export function prefersAuthoredProhibition(frame: AdviceFrame, locale: string): boolean {
-  return frame.polarity === AdvicePolarity.Negate && (!timeQualifiersRead(frame) ||
+  return frame.polarity === AdvicePolarity.Negate && (!timeQualifiersRead(frame) || !argumentsReachSourceEnd(frame) ||
+    // "Do not take aspirin on dialysis days": the composed wording holds one object, not an object and its occasion.
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Object && arg.relation) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.relation) ||
     frame.predicate.semanticClass !== "administration" && !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration) &&
     frame.args.some(arg => arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
     !!getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument)) &&
@@ -3591,6 +3594,9 @@ export function unstatedAdministrationGuard(clause: CanonicalSigClause): Medicat
   return graph?.actions.some((action, index) => action.polarity !== AdvicePolarity.Negate && !action.modality &&
       action.predicate.semanticClass === "withhold-administration" &&
       !graph.relations?.some(relation => relation.toActionIndex === index || relation.fromActionIndex === index) &&
+      // "Hold insulin on dialysis days" does not say when to omit this tablet.
+      !action.args.some(arg => !arg.relation && (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+        arg.conceptId !== "product" && arg.conceptId !== "medication-dose" && !isMedicationDosageFormConcept(arg.conceptId)) &&
       action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
         normalizedInstructionSurface(arg.text) === day))
     ? undefined : guard;

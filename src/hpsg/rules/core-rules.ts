@@ -78,7 +78,8 @@ import {
   abbreviatedRouteDoseUnit, ROUTE_SITE_PREPOSITIONS,
   ROUTE_GOVERNORS,
   SCHEDULE_UNIT_SEPARATOR_TOKENS, SITE_ANCHORS,
-  SITE_FILLERS
+  SITE_FILLERS,
+  EVENT_OFFSET_ARTICLES, MAXIMUM_COUNT_LEAD_TOKENS
 } from "../lexical-classes";
 import { countedSiteUnitBefore, ellipticalSideAt } from "./site-rules";
 import {
@@ -1368,8 +1369,10 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (complement && context.tokens[start + 1]?.lower === complement) {
       const prefix = tokensAvailable(context, start, 2);
       const amount = context.tokens[start + 2];
+      // "Maximum a total of 2 tablets" limits the dose; it does not state one.
+      const lead = context.tokens[EVENT_OFFSET_ARTICLES.has(context.tokens[start - 1]?.lower ?? "") ? start - 2 : start - 1];
       // A divided regimen total is owned by the period-quantity construction.
-      if (prefix && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
+      if (prefix && !MAXIMUM_COUNT_LEAD_TOKENS.has(lead?.lower ?? "") && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
           !context.clinicalCache.quantityTokenIndices?.has(amount.index) && !hasDoseDivision(context, start + 3))
         return doseLexicalRule().match(context, start + 2).filter(sign => sign.synsem.head.dose?.unit).map(sign => {
           const dose = sign.synsem.head.dose;

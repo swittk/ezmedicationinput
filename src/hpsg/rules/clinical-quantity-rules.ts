@@ -1,4 +1,4 @@
-import { clinicalMassTerm as massTerm } from "../quantity-lexicon";
+import { clinicalMassTerm as massTerm, type QuantityLexicalContext } from "../quantity-lexicon";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
@@ -762,8 +762,9 @@ export function hasDoseDivision(context: HpsgClauseContext, start: number): bool
   return false;
 }
 
-/** A division complement supplies cardinality, never an administered dose. */
-function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
+/** "Into 2 equal doses": the connector, cardinality and dose noun of one division complement. */
+export function doseDivisionAt(context: QuantityLexicalContext, start: number) {
+  if (!context.tokens[start]) return undefined;
   const first = normalizeTokenLower(context.tokens[start]);
   let cursor = start;
   if (DOSE_DIVISION_HEADS.has(first)) {
@@ -772,7 +773,7 @@ function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
     if (!connector || !DOSE_DIVISION_CONNECTORS.has(normalizeTokenLower(connector))) return undefined;
   } else if (!DOSE_DIVISION_CONNECTORS.has(first)) return undefined;
   cursor += 1;
-  const ranged = doseRangeNumberAt(context.tokens, cursor, context.limit, false,
+  const ranged = doseRangeNumberAt(context.tokens, cursor, context.limit ?? context.tokens.length, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
   const countToken = context.tokens[cursor];
   if (!countToken || !available(context, cursor)) return undefined;
@@ -793,6 +794,14 @@ function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
   if (context.tokens[cursor] && DOSE_DIVISION_PARTICIPLES.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
   const doses = context.tokens[cursor];
   if (!doses || !available(context, cursor) || !DOSE_DIVISION_NOUNS.has(normalizeTokenLower(doses))) return undefined;
+  return { cursor, doses, count, ranged, alternative };
+}
+
+/** A division complement supplies cardinality, never an administered dose. */
+function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
+  const division = doseDivisionAt(context, start);
+  if (!division) return undefined;
+  const { cursor, doses, count, ranged, alternative } = division;
   const tokens = context.tokens.slice(start, cursor + 1);
   const text = context.state.input.slice(tokens[0].sourceStart, doses.sourceEnd);
   const divisionInstruction: HpsgInstructionFeature = {

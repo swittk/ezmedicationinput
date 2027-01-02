@@ -1684,9 +1684,12 @@ export function independentTimingDisplay(
 }
 
 interface DelayedMember { delayMinutes?: number; predicate?: unknown; asNeeded?: unknown; calendarPredicate?: unknown;
-  excludedWeekdays?: unknown; excludedDates?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; phaseEnd?: unknown; phasePredecessors?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+  excludedWeekdays?: unknown; excludedDates?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; phaseEnd?: unknown; phasePredecessors?: unknown; asNeededFor?: unknown; cycleDays?: unknown; syntax?: { prn?: unknown }; provenance?: { data: Record<string, unknown> }; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
 
-const SKIPPED_BY = ["predicate", "asNeeded", "calendarPredicate", "excludedWeekdays", "excludedDates"] as const;
+const SKIPPED_BY = ["predicate", "asNeeded", "cycleDays", "calendarPredicate", "excludedWeekdays", "excludedDates"] as const;
+
+/** Why an as-needed member is given, wherever its source keeps the reason. */
+const neededFor = (member: DelayedMember) => member.asNeededFor ?? member.syntax?.prn ?? member.provenance?.data.asNeededFor;
 
 /** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
  * standing time. The wait separates them; it does not move the clock each day. */
@@ -1700,7 +1703,8 @@ export function memberDelayOptions<T extends FormatOptions | undefined>(
     if (other === member) break;
     const elapsed = other.delayMinutes ?? 0;
     // A dose that can be skipped on its own is not the one this dose follows.
-    if (SKIPPED_BY.some(fact => other[fact] && !equalStructuredValues(other[fact], member[fact]))) continue;
+    if (SKIPPED_BY.some(fact => other[fact] && !equalStructuredValues(other[fact], member[fact])) ||
+        other.asNeeded && !equalStructuredValues(neededFor(other), neededFor(member))) continue;
     // A coded "QD" and a plain daily row can use different clinic times.
     if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence) &&
         equalStructuredValues(other.schedule?.code, member.schedule?.code) &&

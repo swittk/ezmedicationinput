@@ -55,16 +55,20 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
     let starts = startsOf(chosen);
     if (stage !== course.stages[0] && holds.every(h => h.days) && !starts.every(start => start))
       starts = startsOf(chosenMembers(course.stages[0], options.alternativeChoices));
-    const order = new Date(options.orderedAt ?? (starts.length && starts.every(start => start)
-      ? Math.min(...starts.map(start => +start!)) : options.from));
-    const next = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
-      { ...options, from: order, limit: 1 })[0] : undefined;
+    // A row without its own start runs from the query, unless another row already started earlier.
+    const started = starts.filter(start => start).map(start => +start!);
+    const order = new Date(options.orderedAt ?? (started.length
+      ? Math.min(...started, ...(started.length < starts.length ? [+new Date(options.from)] : [])) : options.from));
+    const first = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
+      { ...options, from: order, limit: stage.administrations.length }) : [];
+    // Two strengths due together are one dose, so the hold covers both.
+    const next = first[0], together = first.filter(dose => dose.time === next.time).map(dose => dose.source?.administrationIndex);
     const ranges = holds.map(({ guard, days }) => {
       const end = days && addCalendarDaysAtClock(order, days, zone, getTimeParts(order, zone));
       return { guard, end: end ? +end : days && +order + days * 86400000 };
     });
     return { ...stage, administrations: stage.administrations.map((member, index) => {
-      const guards = ranges.filter(h => h.end || next?.source?.administrationIndex === index);
+      const guards = ranges.filter(h => h.end || together.indexOf(index) >= 0);
       if (!guards.length) return member;
       const conditions = guards.map(h => h.guard);
       const predicate = { kind: "all" as const, conditions: member.predicate ? [member.predicate, ...conditions] : conditions };

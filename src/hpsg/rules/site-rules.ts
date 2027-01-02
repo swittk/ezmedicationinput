@@ -1065,16 +1065,18 @@ function siteMarkerEnd(context: HpsgClauseContext, start: number, sourceEnd: num
  * unpaired organ needs the per-side marker to reach its paired openings. */
 export function countedSiteUnitBefore(context: HpsgClauseContext, start: number): string | undefined {
   for (let index = start - 1; index >= 0 && index >= start - 7; index--) {
-    let next = index + 1, distributive = false;
+    let next = index + 1, distributive = false, focused = false;
     while (next < start) {
       const token = context.tokens[next], marker = token.siteMarker;
       const end = marker ? siteMarkerEnd(context, next, marker.sourceEnd)
         : BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(token)) ? next + 1 : undefined;
       if (end === undefined) break;
       distributive ||= marker?.kind === "distributive";
+      focused ||= !marker;
       next = end;
     }
-    if (next !== start) continue;
+    // "Both nostrils only 2 times" counts the visits unless a per-side marker follows the focus word.
+    if (next !== start || focused && !distributive) continue;
     const definition = resolveBodySiteLexeme(context.tokens[index].original, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     })?.definition;

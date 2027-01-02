@@ -1,5 +1,5 @@
 import { getLocalWeekday, getTimeParts, parseClockParts } from "../execution/calendar";
-import { eventVisitClock } from "../execution/engine";
+import { eventVisitClocks } from "../execution/engine";
 import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
@@ -9,7 +9,7 @@ import { isNextDoseReference } from "../locale-realization";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../types";
 import { EventTiming } from "../types";
 import type { CanonicalInstructionCondition, CanonicalInstructionGraph, FhirDayOfWeek, MedicationCondition, NextDueDoseOptions } from "../types";
-import type { AdviceFrame, FhirExtension } from "../types";
+import type { AdviceArgument, AdviceFrame, FhirExtension } from "../types";
 import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence, CanonicalStage } from "../canonical/course";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { statedConditionTiming } from "../instruction-graph";
@@ -99,19 +99,23 @@ function readTargets(text: string): HoldTarget[] | undefined {
   return options;
 }
 
-/** The typed predicate of an "if" or "when" edge. */
-function conditionPredicate(value: CanonicalInstructionCondition): MedicationCondition | undefined {
+/** The typed predicate of an "if" or "when" edge. "SBP < 90 after dialysis" is asked as written, not as any low SBP. */
+function conditionPredicate(value: CanonicalInstructionCondition, timing?: AdviceArgument): MedicationCondition | undefined {
   if ("operator" in value) {
     if (value.operator === "not") {
-      const condition = conditionPredicate(value.operands[0]);
+      const condition = conditionPredicate(value.operands[0], timing);
       return condition && { kind: "not", condition };
     }
-    const conditions = value.operands.map(conditionPredicate);
+    const conditions = value.operands.map(operand => conditionPredicate(operand, timing));
     return conditions.every(Boolean) && conditions.length
       ? { kind: value.operator, conditions: conditions as MedicationCondition[] } : undefined;
   }
-  if (value.measurement) return value.measurement;
   const text = value.text?.trim();
+  if (timing && text) {
+    const stated = `${text} ${statedConditionTiming(timing)}`;
+    return { kind: "state", name: stated, text: stated, expected: true };
+  }
+  if (value.measurement) return value.measurement;
   return !text || value.quantity ? undefined
     : { kind: "state", name: text, expected: true, text, ...(value.coding?.code && value.coding.system
       ? { finding: { ...value.coding, system: value.coding.system, code: value.coding.code } } : {}) };
@@ -159,6 +163,24 @@ function uncertainHold(graph: CanonicalInstructionGraph, index: number): Uncerta
 
 interface Selected { clocks: string[]; events: EventTiming[] }
 
+/** The clocks inside a named part of the day, such as "morning". */
+function daypartClocks(recurrence: CanonicalRecurrence, event: EventTiming, delayMinutes = 0): string[] {
+  const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+  return range ? (recurrence.clocks ?? []).filter(clock => {
+    const { hour, minute } = parseClockParts(clock);
+    return clockHourInRange(Math.floor((hour * 60 + minute + delayMinutes) / 60) % 24, range);
+  }) : [];
+}
+
+/** "The morning dose" names one visit. Rows at 08:00 and 10:00 leave it open which one. */
+function namesSeveralVisits(members: readonly CanonicalAdministration[], target: HoldTarget): boolean {
+  return target.events.some(event => new Set(members.reduce<number[]>((visits, member) => visits.concat(
+    member.schedule?.recurrence ? daypartClocks(member.schedule.recurrence, event, member.delayMinutes).map(clock => {
+      const { hour, minute } = parseClockParts(clock);
+      return hour * 60 + minute + (member.delayMinutes ?? 0);
+    }) : []), [])).size > 1);
+}
+
 /** The member's own positions named by this target. */
 function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget, delayMinutes = 0): Selected {
   // "Hold 08:00" names the visit itself, so a delayed 08:00 row is its 09:00 visit.
@@ -173,11 +195,7 @@ function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget, de
     const members = DOSE_TARGET_EVENT_MEMBERS.get(event) ?? [event];
     for (const anchor of recurrence.anchors ?? [])
       if (arrayIncludes(members, anchor as EventTiming) && !arrayIncludes(events, anchor as EventTiming)) events.push(anchor as EventTiming);
-    const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
-    const within = range ? (recurrence.clocks ?? []).filter(clock => {
-      const { hour, minute } = parseClockParts(clock);
-      return clockHourInRange(Math.floor((hour * 60 + minute + delayMinutes) / 60) % 24, range);
-    }) : [];
+    const within = daypartClocks(recurrence, event, delayMinutes);
     if (within.length === 1 && !arrayIncludes(clocks, within[0])) clocks.push(within[0]);
   }
   return { clocks, events };
@@ -203,10 +221,8 @@ function holdMember(
   const { clocks, events } = selectPositions(recurrence, target, member.delayMinutes);
   // Breakfast at 08:00 and the 08:00 clock are one visit, so they stay together.
   // "30 minutes before breakfast" is the 07:30 visit when breakfast is at 08:00.
-  const resolved = (anchor: string) => {
-    const clock = eventVisitClock(anchor, recurrence, config ?? {});
-    return clock ? parseClockParts(clock) : undefined;
-  };
+  const instants = (anchor: string) => eventVisitClocks(anchor, recurrence, config ?? {}).map(clock => parseClockParts(clock));
+  const resolved = (anchor: string) => { const visits = instants(anchor); return visits.length === 1 ? visits[0] : undefined; };
   const visits = [...clocks.map(clock => parseClockParts(clock)), ...events.map(resolved)];
   const coincides = (at: ReturnType<typeof resolved>) => Boolean(at) && visits.some(visit => equalStructuredValues(visit, at));
   for (const clock of recurrence.clocks ?? []) if (!arrayIncludes(clocks, clock) && coincides(parseClockParts(clock))) clocks.push(clock);
@@ -215,9 +231,15 @@ function holdMember(
   const all = [...(recurrence.clocks ?? []), ...(recurrence.anchors ?? [])], chosen = clocks.length + events.length;
   if (!chosen) return [member];
   if (chosen === all.length) return [held];
+  // "With meals" beside 08:00 gives that visit too, so the row cannot be divided there without repeating it.
+  const sides = [true, false].map(keep => [
+    ...(recurrence.clocks ?? []).filter(clock => arrayIncludes(clocks, clock) === keep).map(clock => parseClockParts(clock)),
+    ...((recurrence.anchors ?? []) as EventTiming[]).filter(anchor => arrayIncludes(events, anchor) === keep).reduce<ReturnType<typeof instants>>(
+      (visits, anchor) => visits.concat(instants(anchor)), [])]);
+  if (sides[0].some(visit => sides[1].some(other => equalStructuredValues(visit, other)))) return undefined;
   // A shared dose count or authored maximum cannot be divided between the two parts.
   if (member.limits?.length || recurrence.count !== undefined || recurrence.countMax !== undefined || recurrence.sharedCount || recurrence.occurrenceCap ||
-      recurrence.frequency !== undefined && (recurrence.frequency !== all.length || recurrence.frequencyMax !== undefined)) return undefined;
+      recurrence.frequencyMax !== undefined || recurrence.frequency !== undefined && recurrence.frequency !== all.length) return undefined;
   // A complete timestamp is one visit, so it stays with the part that owns its clock or daypart.
   const named = (event: string): boolean => {
     const at = getTimeParts(new Date(event), timeZone);
@@ -275,11 +297,7 @@ export function boundedHold(member: CanonicalAdministration) {
       arg.quantity?.unit === "d" ? arg.quantity.value : undefined;
     if (!(arg.role === AdviceArgumentRole.Object && isNextDoseReference(arg.text)) &&
         !(days && days > 0 && Number.isInteger(days))) continue;
-    const finding = conditionPredicate(edge.condition), timing = edge.conditionTiming;
-    // "Pain after exercise" is asked as written, not as any pain.
-    const stated = timing?.relation && finding?.kind === "state" && finding.expected
-      ? `${finding.text ?? finding.name} ${statedConditionTiming(timing)}` : undefined;
-    const condition: MedicationCondition | undefined = stated ? { kind: "state", name: stated, text: stated, expected: true } : finding;
+    const condition = conditionPredicate(edge.condition, edge.conditionTiming?.relation ? edge.conditionTiming : undefined);
     if (condition) return { guard: { kind: "not" as const, condition: edge.kind === AdviceRelation.Unless
       ? { kind: "not" as const, condition } : condition }, days };
   }
@@ -364,7 +382,7 @@ function applyHolds(course: CanonicalCourse, timeZone: string, config: EventConf
     for (const hold of stageHolds(stage, choices)) {
       const named = (target: HoldTarget) => target.clocks.length + target.events.length > 0;
       // Every named dose must exist; otherwise the reference is unresolved, not a hold.
-      if (hold.options.some(target => named(target) && !chosen.some(member => {
+      if (hold.options.some(target => namesSeveralVisits(chosen, target) || named(target) && !chosen.some(member => {
         const recurrence = member.schedule?.recurrence, found = recurrence && selectPositions(recurrence, target, member.delayMinutes);
         return found && found.clocks.length + found.events.length > 0;
       }))) continue;

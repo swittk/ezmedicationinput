@@ -186,10 +186,16 @@ function stopsOrWithholds(lemma: string): boolean {
 
 /** "Hold warfarin 3 days before surgery" with no surgery argument still needs its authored words. */
 export function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
-  // An argument without a span, other than the direct object beside its verb, could be the last one.
-  if (frame.args.some(argument => !argument.span && argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)) return true;
-  const ends = frame.args.map(argument => argument.span?.end ?? -1);
-  return !frame.sourceText || Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
+  const source = frame.sourceText?.toLowerCase();
+  if (!source) return true;
+  const ends: number[] = [];
+  for (const argument of frame.args) {
+    // The frame copies its argument text from the source, so an argument saved without a span is still there.
+    const at = argument.span ? 0 : source.lastIndexOf(argument.text.toLowerCase());
+    if (at < 0 && argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return true;
+    ends.push(argument.span?.end ?? (at < 0 ? -1 : frame.span.start + at + argument.text.length));
+  }
+  return Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
 }
 
 /** A saved warning can contain a bare event even though the source qualifies it.

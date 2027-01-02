@@ -1,3 +1,4 @@
+import { doseDivisionAt } from "./hpsg/rules/clinical-quantity-rules";
 import { registeredNominalLabel } from "./locale-realization";
 import { treatmentRelativePeriodStartAt } from "./hpsg/rules/timing-rules";
 import type { CanonicalSourceSpan } from "./types";
@@ -6271,8 +6272,11 @@ function attachProcedureCadence(
   }
   if (before) pushArgument(frame.args, { ...before, relation: AdviceRelation.For });
   const span = rangeFor(parts, cadenceStart, stop, baseOffset);
-  pushArgument(frame.args, { role: AdviceArgumentRole.Time, span,
-    text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) });
+  const cadence = { role: AdviceArgumentRole.Time, span, text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) };
+  // "At 8 am daily" states the same facts as "daily at 8 am"; the clock keeps its own relation.
+  const clock = frame.args.length === 2 && frame.args[1].role === AdviceArgumentRole.Time ? frame.args.pop() : undefined;
+  pushArgument(frame.args, cadence);
+  if (clock) { pushArgument(frame.args, clock); frame.relation = undefined; }
   end = stop;
   // A local recurrence can have its own exact clocks or governed limits.
   // Keep these daughters together so they cannot schedule a separate dose.
@@ -6366,7 +6370,9 @@ export function parseInstructionActionProgram(
         negative = prefixed.polarity === AdvicePolarity.Negate;
         break;
       }
-      const match = actionMatchAt(parts, index, options, true);
+      // "2 tablets daily split into 2 doses" divides the stated dose; it is not a second step.
+      const match = index > cursor && !/^[;.!?]$/u.test(key(parts[index - 1])) && doseDivisionAt({ tokens: parts, options }, index)
+        ? undefined : actionMatchAt(parts, index, options, true);
       if (match && !actionCandidateIsDoseUnit(parts, index, options) &&
           !actionCandidateIsAnchoredSiteModifier(parts, index, options)) {
         start = index;
@@ -7078,7 +7084,8 @@ export function parseInstructionActionProgram(
             frame.predicate.semanticClass === "administration" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) ||
             startingMatch && definitionCanRepresentPrimaryAdministration(startingMatch.definition) &&
             medicationInstructionActionTypedWithholdingTarget(startingMatch.definition, frame.args, true) === true
-          : frame.predicate.semanticClass === "follow-up" && frame.args.length < 2 ||
+          : frame.predicate.semanticClass === "follow-up" && (frame.args.length < 2 ||
+              frame.args.length === 2 && frame.args[1].role === AdviceArgumentRole.Time && !!frame.args[1].relation) ||
             frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
             !definitionCanRepresentPrimaryAdministration(startingMatch?.definition) ||
             frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
